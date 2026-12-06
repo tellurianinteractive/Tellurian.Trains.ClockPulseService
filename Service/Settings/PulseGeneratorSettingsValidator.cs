@@ -13,7 +13,6 @@ internal sealed class PulseGeneratorSettingsValidator : IValidateOptions<PulseGe
         if (!options.AnalogueClockStartTime.TryAsTimeOnly(out _)) errors.Add($"{nameof(options.AnalogueClockStartTime)} '{options.AnalogueClockStartTime}' is not a time in HH:mm format.");
         if (options.PulseDurationMilliseconds <= 0) errors.Add($"{nameof(options.PulseDurationMilliseconds)} must be positive.");
         if (options.FastForwardIntervalMilliseconds <= 0) errors.Add($"{nameof(options.FastForwardIntervalMilliseconds)} must be positive.");
-        if (options.ReconnectDelaySeconds < 0) errors.Add($"{nameof(options.ReconnectDelaySeconds)} must not be negative.");
         if (options.SessionEndedIndicationSeconds < 0) errors.Add($"{nameof(options.SessionEndedIndicationSeconds)} must not be negative.");
         if (!options.ZNServerSink.Disabled && options.ZNServerSink.DiscoverySeconds <= 0) errors.Add($"{nameof(options.ZNServerSink)}.{nameof(options.ZNServerSink.DiscoverySeconds)} must be positive.");
         if (!options.ZNServerSink.Disabled && !System.Net.IPAddress.TryParse(options.ZNServerSink.DiscoveryIPAddress, out _)) errors.Add($"{nameof(options.ZNServerSink)}.{nameof(options.ZNServerSink.DiscoveryIPAddress)} '{options.ZNServerSink.DiscoveryIPAddress}' is not an IP address.");

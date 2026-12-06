@@ -14,7 +14,6 @@ internal sealed record PulseGeneratorSettings
     public bool FlipPolarity { get; init; }
     public int PulseDurationMilliseconds { get; init; } = 300;
     public int FastForwardIntervalMilliseconds { get; init; } = 500;
-    public int ReconnectDelaySeconds { get; init; } = 5;
     public int SessionEndedIndicationSeconds { get; init; } = 5;
     public UdpBroadcastSettings UdpBroadcastSink { get; init; } = new();
     public SerialPulseSinkSettings SerialPulseSink { get; init; } = new();
@@ -29,7 +28,6 @@ internal sealed record PulseGeneratorSettings
         var text = new StringBuilder(200);
         text.AppendLine(CultureInfo.InvariantCulture, $"Clock server: {ClockServerHref}");
         text.AppendLine(CultureInfo.InvariantCulture, $"Clock name: {ClockName}");
-        text.AppendLine(CultureInfo.InvariantCulture, $"Reconnect delay: {ReconnectDelaySeconds} s");
         text.AppendLine(CultureInfo.InvariantCulture, $"Analogue clock start time: {AnalogueClockStartTime}");
         text.AppendLine(CultureInfo.InvariantCulture, $"Use 12 hour clock: {Use12HourClock}");
         text.AppendLine(CultureInfo.InvariantCulture, $"Pulse duration: {PulseDurationMilliseconds} ms");

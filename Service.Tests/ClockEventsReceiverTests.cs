@@ -40,6 +40,20 @@ internal sealed class ClockEventsReceiverTests(TestContext testContext)
     }
 
     [TestMethod]
+    public async Task UnavailableClockIsLoggedButNotPassedOn()
+    {
+        var client = new TestClockEventsClient(
+            new TestConnection([Connected()], new TimeoutException("Heartbeats missing.")),
+            new TestConnection([Connected("4.0.2")]));
+
+        var (received, remaining) = await ReceiveAsync(client, 2);
+
+        Assert.AreSequenceEqual(new ClockEvent[] { Connected(), Connected("4.0.2") }, received.ToArray());
+        Assert.IsEmpty(remaining);
+        Assert.Contains(e => e.Message.Contains("Connecting again in", StringComparison.Ordinal), _logger.Entries);
+    }
+
+    [TestMethod]
     public async Task ReconnectsWhenServerEndsStream()
     {
         var client = new TestClockEventsClient(
@@ -95,7 +109,7 @@ internal sealed class ClockEventsReceiverTests(TestContext testContext)
 
     private async Task<(IReadOnlyList<ClockEvent> Received, IReadOnlyList<ClockEvent> Remaining)> ReceiveAsync(TestClockEventsClient client, int expectedCount)
     {
-        var receiver = new ClockEventsReceiver(client, ClockName, ClientVersion, TimeSpan.Zero, TimeProvider.System, _logger);
+        var receiver = new ClockEventsReceiver(client, ClockName, ClientVersion, new InstantTimeProvider(), _logger);
         var channel = Channel.CreateUnbounded<ClockEvent>();
         using var stopping = CancellationTokenSource.CreateLinkedTokenSource(testContext.CancellationToken);
         var receiving = receiver.ReceiveAsync(channel.Writer, stopping.Token);

@@ -57,7 +57,6 @@ internal sealed partial class Worker(string[] args, IOptions<PulseGeneratorSetti
             httpClient.CreateClockEventsClient(),
             _settings.ClockName,
             Version,
-            TimeSpan.FromSeconds(_settings.ReconnectDelaySeconds),
             _timeProvider,
             _logger);
 

@@ -28,7 +28,6 @@ internal sealed class SettingsTests
             {
                 ["PulseGeneratorSettings:LocalServerHref"] = "http://clockserver:8080",
                 ["PulseGeneratorSettings:RemoteServerHref"] = "https://remote.example",
-                ["PulseGeneratorSettings:ReconnectDelaySeconds"] = "9",
                 ["PulseGeneratorSettings:SerialPulseSink:DtrOnly"] = "true",
                 ["PulseGeneratorSettings:RpiRelayBoardPulseSink:ClockStoppedPinUse"] = "Alarm",
                 ["PulseGeneratorSettings:ZNServerSink:DiscoverySeconds"] = "7",
@@ -40,7 +39,6 @@ internal sealed class SettingsTests
 
         Assert.AreEqual("http://clockserver:8080", settings.ClockServerHref);
         Assert.AreEqual("https://remote.example", (settings with { UseRemoteClock = true }).ClockServerHref);
-        Assert.AreEqual(9, settings.ReconnectDelaySeconds);
         Assert.IsTrue(settings.SerialPulseSink.DtrOnly);
         Assert.AreEqual(ClockStoppedPinUse.Alarm, settings.RpiRelayBoardPulseSink.ClockStoppedPinUse);
         Assert.AreEqual(7, settings.ZNServerSink.DiscoverySeconds);
@@ -56,7 +54,6 @@ internal sealed class SettingsTests
             LocalServerHref = "localhost",
             AnalogueClockStartTime = "6:00",
             PulseDurationMilliseconds = 0,
-            ReconnectDelaySeconds = -1,
             ZNServerSink = new() { Disabled = false, DiscoverySeconds = 0, DiscoveryIPAddress = "broadcast" },
             ServerSentEventsSink = new() { Disabled = false, IPAddress = "everyone", PortNumber = 70000 },
         };
@@ -64,7 +61,7 @@ internal sealed class SettingsTests
         var result = _validator.Validate(null, settings);
 
         Assert.IsTrue(result.Failed);
-        Assert.HasCount(9, result.Failures!);
+        Assert.HasCount(8, result.Failures!);
     }
 
     private static IConfigurationSection ShippedSettings(string file) =>
