@@ -20,6 +20,7 @@ You choose the source with one setting (`UseRemoteClock`), so the same setup wor
 | **ZNServerSink** | Sends the fast clock time to a [*Zugnummern-Meldeanlage* (ZN)](https://bmertins.de/FREMO/ZN/index.html) server using the FREMO ZN protocol. The server is found automatically by UDP discovery. | [Dirkjan Kaper](https://github.com/nh-finescale) |
 | **RpiRelayBoardSink** | Drives 12-hour analogue clocks (for example FREMO RUT clocks) with alternating-polarity pulses through a [Waveshare RPi Relay Board](https://www.waveshare.com/wiki/RPi_Relay_Board) on a Raspberry Pi, together with a 24 V power supply for the clocks. A third relay shows whether the clock is stopped or running. | Stefan Fjällemark |
 | **SerialPortSink** | Drives analogue clock pulses through the DTR and RTS lines of a serial port, or through DTR only. | Stefan Fjällemark |
+| **ServerSentEventsSink** | Broadcasts the clock's Server-Sent Events over UDP on the local network, in the same format as the Fastclock server, so apps on the same Wi-Fi can follow the clock without connecting to the server. | Stefan Fjällemark |
 | **UdpBroadcastSink** | Broadcasts single ASCII characters over UDP for pulses, start/stop and session end, so other software can react. | Stefan Fjällemark |
 | **LoggingSink** | Writes all signals to the console. Useful for testing without hardware. | Stefan Fjällemark |
 

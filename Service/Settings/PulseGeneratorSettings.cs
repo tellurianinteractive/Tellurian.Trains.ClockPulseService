@@ -20,6 +20,7 @@ internal sealed record PulseGeneratorSettings
     public SerialPulseSinkSettings SerialPulseSink { get; init; } = new();
     public RpiRelayBoardPulseSinkSettings RpiRelayBoardPulseSink { get; init; } = new();
     public ZNServerSinkSettings ZNServerSink { get; init; } = new();
+    public ServerSentEventsSinkSettings ServerSentEventsSink { get; init; } = new();
 
     public string ClockServerHref => UseRemoteClock ? RemoteServerHref : LocalServerHref;
 

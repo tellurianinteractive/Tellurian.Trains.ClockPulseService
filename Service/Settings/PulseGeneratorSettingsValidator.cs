@@ -17,6 +17,9 @@ internal sealed class PulseGeneratorSettingsValidator : IValidateOptions<PulseGe
         if (options.SessionEndedIndicationSeconds < 0) errors.Add($"{nameof(options.SessionEndedIndicationSeconds)} must not be negative.");
         if (!options.ZNServerSink.Disabled && options.ZNServerSink.DiscoverySeconds <= 0) errors.Add($"{nameof(options.ZNServerSink)}.{nameof(options.ZNServerSink.DiscoverySeconds)} must be positive.");
         if (!options.ZNServerSink.Disabled && !System.Net.IPAddress.TryParse(options.ZNServerSink.DiscoveryIPAddress, out _)) errors.Add($"{nameof(options.ZNServerSink)}.{nameof(options.ZNServerSink.DiscoveryIPAddress)} '{options.ZNServerSink.DiscoveryIPAddress}' is not an IP address.");
+        var sse = options.ServerSentEventsSink;
+        if (!sse.Disabled && !System.Net.IPAddress.TryParse(sse.IPAddress, out _)) errors.Add($"{nameof(options.ServerSentEventsSink)}.{nameof(sse.IPAddress)} '{sse.IPAddress}' is not an IP address.");
+        if (!sse.Disabled && sse.PortNumber is <= 0 or > ushort.MaxValue) errors.Add($"{nameof(options.ServerSentEventsSink)}.{nameof(sse.PortNumber)} must be between 1 and {ushort.MaxValue}.");
         return errors.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(errors);
     }
 }

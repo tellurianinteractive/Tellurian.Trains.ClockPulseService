@@ -32,6 +32,7 @@ internal sealed class SettingsTests
                 ["PulseGeneratorSettings:SerialPulseSink:DtrOnly"] = "true",
                 ["PulseGeneratorSettings:RpiRelayBoardPulseSink:ClockStoppedPinUse"] = "Alarm",
                 ["PulseGeneratorSettings:ZNServerSink:DiscoverySeconds"] = "7",
+                ["PulseGeneratorSettings:ServerSentEventsSink:PortNumber"] = "30000",
             })
             .Build()
             .GetSection(nameof(PulseGeneratorSettings))
@@ -43,6 +44,7 @@ internal sealed class SettingsTests
         Assert.IsTrue(settings.SerialPulseSink.DtrOnly);
         Assert.AreEqual(ClockStoppedPinUse.Alarm, settings.RpiRelayBoardPulseSink.ClockStoppedPinUse);
         Assert.AreEqual(7, settings.ZNServerSink.DiscoverySeconds);
+        Assert.AreEqual(30000, settings.ServerSentEventsSink.PortNumber);
     }
 
     [TestMethod]
@@ -56,12 +58,13 @@ internal sealed class SettingsTests
             PulseDurationMilliseconds = 0,
             ReconnectDelaySeconds = -1,
             ZNServerSink = new() { Disabled = false, DiscoverySeconds = 0, DiscoveryIPAddress = "broadcast" },
+            ServerSentEventsSink = new() { Disabled = false, IPAddress = "everyone", PortNumber = 70000 },
         };
 
         var result = _validator.Validate(null, settings);
 
         Assert.IsTrue(result.Failed);
-        Assert.HasCount(7, result.Failures!);
+        Assert.HasCount(9, result.Failures!);
     }
 
     private static IConfigurationSection ShippedSettings(string file) =>

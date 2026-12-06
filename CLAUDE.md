@@ -35,6 +35,7 @@ Sinks implement `IPulseSink` (required, since all sinks are held as `IPulseSink`
 
 - **SerialPortSink** — DTR/RTS serial lines, through `ISerialPort` (`SerialPortAdapter` in production)
 - **RpiRelayBoardSink** — GPIO via Waveshare RPi Relay Board (pins 20, 21, 26), through `IGpioController` (`GpioControllerAdapter` in production)
+- **ServerSentEventsSink** — rebroadcasts the SSE events over UDP, one event per datagram in SSE text format (`event: <name>\ndata: <json>\n\n`, the server's names and JSON); resends the latest snapshot at every heartbeat for clients that join later
 - **UdpBroadcastSink** — ASCII UDP packets
 - **ZNServerSink** — FREMO ZN protocol, game time only (UDP discovery, retried for `DiscoverySeconds`; a monitor rediscovers every minute while not connected, or when nothing has been sent to the server for 5 minutes; `TimeChangedAsync` never waits for a discovery in progress)
 - **LoggingSink** — Console output for debugging

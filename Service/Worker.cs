@@ -108,6 +108,11 @@ internal sealed partial class Worker(string[] args, IOptions<PulseGeneratorSetti
         {
             sinks.Add(new RpiRelayBoardSink(_settings.RpiRelayBoardPulseSink.ClockStoppedPinUse, SessionEndedIndication, _timeProvider, _logger));
         }
+        var sse = _settings.ServerSentEventsSink;
+        if (!sse.Disabled && IPAddress.TryParse(sse.IPAddress, out var sseAddress))
+        {
+            sinks.Add(new ServerSentEventsSink(new IPEndPoint(sseAddress, sse.PortNumber), _logger));
+        }
         if (!_settings.ZNServerSink.Disabled)
         {
             sinks.Add(new ZNServerSink(_settings.ZNServerSink, _timeProvider, _logger));
