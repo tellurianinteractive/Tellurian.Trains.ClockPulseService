@@ -1,19 +1,16 @@
 using Tellurian.Trains.ClockPulseApp.Service;
 
 IHost host = Host.CreateDefaultBuilder(args)
+    .ConfigureLogging(logging => logging.AddSimpleConsole(options =>
+    {
+        options.IncludeScopes = false;
+        options.SingleLine = true;
+        options.TimestampFormat = "HH:mm:ss";
+    }))
     .ConfigureServices((context, services) =>
     {
         var configuration = context.Configuration;
-        var loggerFactory = LoggerFactory.Create(configure =>
-        {
-            configure.AddSimpleConsole(options =>
-            {
-                options.IncludeScopes = false;
-                options.SingleLine = true;
-                options.TimestampFormat = "HH:mm:ss";
-            });
-        });
-        services.AddHostedService<Worker>(provider => new Worker(args, configuration, context.HostingEnvironment, loggerFactory.CreateLogger(Worker.ServiceName)));
+        services.AddHostedService<Worker>(provider => new Worker(args, configuration, context.HostingEnvironment, provider.GetRequiredService<ILoggerFactory>().CreateLogger(Worker.ServiceName)));
         services.Configure<PulseGeneratorSettings>(
             configuration.GetSection(nameof(PulseGeneratorSettings)));
 
