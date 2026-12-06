@@ -159,7 +159,7 @@ internal sealed partial class ZNServerSink : IPulseSink, IControlSink, ITimeSink
                 _serverEndPoint = new IPEndPoint(response.RemoteEndPoint.Address, port);
                 LogDiscovered(_serverEndPoint);
                 await SendAsync($"ID:{_settings.StationCode},{_settings.StationName}\r\n", cancellationToken);
-                if (LastTime is { } lastTime) await SendAsync(TimeMessage(lastTime), cancellationToken);
+                await SendLatestTimeAsync(cancellationToken);
                 return;
             }
             LogNoServerResponse(discoveryEndPoint, _settings.DiscoverySeconds);
@@ -187,15 +187,26 @@ internal sealed partial class ZNServerSink : IPulseSink, IControlSink, ITimeSink
 
     private async Task SendTimeAsync(CancellationToken cancellationToken)
     {
-        if (_serverEndPoint is null || LastTime is not { } time) return;
+        if (_serverEndPoint is null) return;
         try
         {
-            await SendAsync(TimeMessage(time), cancellationToken);
+            await SendLatestTimeAsync(cancellationToken);
         }
         catch (SocketException ex)
         {
             LogSendFailed(_serverEndPoint, ex);
             _serverEndPoint = null;
+        }
+    }
+
+    // Sends again if the time changed while sending: a time change that found the lock busy is not lost.
+    private async Task SendLatestTimeAsync(CancellationToken cancellationToken)
+    {
+        TimeOnly? sent = null;
+        while (LastTime is { } latest && latest != sent)
+        {
+            await SendAsync(TimeMessage(latest), cancellationToken);
+            sent = latest;
         }
     }
 
