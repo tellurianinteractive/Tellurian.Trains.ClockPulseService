@@ -1,33 +1,36 @@
 name: Release
 
+# A push to master releases when <Version> in Directory.Build.props has no tag v<Version> yet.
+# Only this workflow creates the tag and the GitHub release, after a successful build.
 on:
   push:
     branches: [master]
-    paths: [Directory.Build.props]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
 
 jobs:
   check-version:
     runs-on: ubuntu-latest
     outputs:
-      version: ${{ steps.get-version.outputs.version }}
-      tag: ${{ steps.get-version.outputs.tag }}
-      should-release: ${{ steps.check-tag.outputs.should-release }}
+      version: ${{ steps.decide.outputs.version }}
+      should-release: ${{ steps.decide.outputs.should-release }}
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
 
-      - name: Extract version from Directory.Build.props
-        id: get-version
+      - name: Decide whether to publish
+        id: decide
         run: |
-          version=$(grep -oP '(?<=<Version>)[^<]+' Directory.Build.props)
+          version=$(grep -oP '(?<=<Version>)[^<]+' Directory.Build.props || true)
+          if [ -z "$version" ]; then
+            echo "::error::<Version> is missing in Directory.Build.props"
+            exit 1
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "tag=v$version" >> "$GITHUB_OUTPUT"
-
-      - name: Check if tag already exists
-        id: check-tag
-        run: |
-          if git rev-parse "v${{ steps.get-version.outputs.version }}" >/dev/null 2>&1; then
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+            echo "Version $version is already released."
             echo "should-release=false" >> "$GITHUB_OUTPUT"
           else
             echo "should-release=true" >> "$GITHUB_OUTPUT"
@@ -43,7 +46,7 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '11.0.x'
+          global-json-file: global.json
 
       - name: Run tests
         run: dotnet test --configuration Release
@@ -60,16 +63,17 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '11.0.x'
+          global-json-file: global.json
 
       - name: Publish ${{ matrix.rid }}
         run: >
           dotnet publish Service/Service.csproj
           --configuration Release
           --runtime ${{ matrix.rid }}
-          --self-contained
+          --self-contained true
           -p:PublishSingleFile=true
           -p:PublishTrimmed=false
+          -p:DebugType=none
           --output publish/${{ matrix.rid }}
 
       - name: Zip output
@@ -97,16 +101,27 @@ jobs:
           path: artifacts
           merge-multiple: true
 
-      - name: Create tag
+      - name: Extract release notes
+        env:
+          VERSION: ${{ needs.check-version.outputs.version }}
         run: |
-          git tag ${{ needs.check-version.outputs.tag }}
-          git push origin ${{ needs.check-version.outputs.tag }}
+          awk -v heading="## Release $VERSION" '
+            $0 == heading { found = 1; next }
+            found && /^## Release / { exit }
+            found { print }
+          ' RELEASENOTES.md > release-notes.md
+          if [ ! -s release-notes.md ]; then
+            echo "::error::RELEASENOTES.md has no section '## Release $VERSION'"
+            exit 1
+          fi
 
-      - name: Create GitHub Release
+      - name: Create tag and GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check-version.outputs.version }}
         run: >
-          gh release create ${{ needs.check-version.outputs.tag }}
+          gh release create "v$VERSION"
           artifacts/clockpulseservice-*.zip
-          --title "Release ${{ needs.check-version.outputs.version }}"
-          --generate-notes
+          --target "$GITHUB_SHA"
+          --title "Release $VERSION"
+          --notes-file release-notes.md
