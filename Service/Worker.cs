@@ -3,46 +3,50 @@ using System.IO.Ports;
 using System.Net;
 using System.Reflection;
 using System.Runtime.InteropServices;
-using System.Text.Json;
+using System.Threading.Channels;
 using Tellurian.Trains.ClockPulseApp.Service.Extensions;
 using Tellurian.Trains.ClockPulseApp.Service.Sinks;
 using Tellurian.Trains.MeetingApp.Contracts;
+using Tellurian.Trains.MeetingApp.Contracts.Events;
 
 namespace Tellurian.Trains.ClockPulseApp.Service;
 
-public class Worker : BackgroundService
+public sealed partial class Worker : BackgroundService
 {
-
     public const string ServiceName = "Clock Integration Service";
 
-    private readonly ILogger Logger;
-    private readonly PeriodicTimer Timer;
-    private readonly PulseGenerator PulseGenerator;
+    private static readonly string[] ResetCommands = ["-r", "-t"];
+    private static readonly BoundedChannelOptions LatestStatusOnly = new(1)
+    {
+        FullMode = BoundedChannelFullMode.DropOldest,
+        SingleReader = true,
+        SingleWriter = true
+    };
 
-    private readonly bool ResetOnStart;
-    private readonly TimeOnly AnalogueClockStartTime;
+    private readonly ILogger _logger;
+    private readonly PulseGeneratorSettings _settings;
+    private readonly PulseGenerator _pulseGenerator;
 
     public Worker(string[] args, IConfiguration configuration, IHostEnvironment environment, ILogger logger)
     {
-        Logger = logger;
+        _logger = logger;
         var settings = GetSettings(configuration);
         ArgumentNullException.ThrowIfNull(settings);
+        _settings = settings;
         var commands = CommandLineArgs(args, settings.AnalogueClockStartTime.AsTimeOnly());
 
-        ResetOnStart = commands.ResetOnStart;
-        AnalogueClockStartTime = commands.RestartTime;
-        if (ResetOnStart)
+        if (commands.ResetOnStart)
         {
-            Logger.LogInformation("Using statring analouge time {time}", AnalogueClockStartTime);
+            LogAnalogueStartTime(commands.RestartTime);
         }
 
         var sinks = new List<IPulseSink>()
         {
-            new LoggingSink(Logger)
+            new LoggingSink(_logger)
         };
         if (!settings.SerialPulseSink.Disabled && SerialPort.GetPortNames().Contains(settings.SerialPulseSink.PortName))
         {
-            sinks.Add(new SerialPortSink(settings.SerialPulseSink.PortName, Logger));
+            sinks.Add(new SerialPortSink(settings.SerialPulseSink.PortName, _logger));
         }
         if (!settings.UdpBroadcastSink.Disabled && IPAddress.TryParse(settings.UdpBroadcastSink.IPAddress, out var iPAddress))
         {
@@ -56,11 +60,48 @@ public class Worker : BackgroundService
         {
             sinks.Add(new ZNServerSink(settings.ZNServerSink, logger));
         }
-        PulseGenerator = new PulseGenerator(settings, sinks, Logger, ResetOnStart, AnalogueClockStartTime);
-        Timer = new PeriodicTimer(TimeSpan.FromSeconds(PulseGenerator.PollIntervalSeconds));
+        _pulseGenerator = new PulseGenerator(settings, sinks, _logger, commands.ResetOnStart, commands.RestartTime);
     }
 
-    static readonly string[] ResetCommands = ["-r", "-t"];
+    private static string? Version => Assembly.GetExecutingAssembly().GetName().Version?.ToString(3);
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        LogStarted(ServiceName, Version);
+        LogSettings(_settings);
+        LogInstalledSinks(_pulseGenerator.InstalledSinksTypes);
+
+        using var httpClient = new HttpClient { BaseAddress = new Uri(_settings.ClockServerHref) };
+        var receiver = new ClockEventsReceiver(
+            httpClient.CreateClockEventsClient(),
+            _settings.ClockName,
+            Version,
+            TimeSpan.FromSeconds(_settings.ReconnectDelaySeconds),
+            _logger);
+
+        var statuses = Channel.CreateBounded<ClockStatus>(LatestStatusOnly);
+        var receiving = receiver.ReceiveAsync(statuses.Writer, stoppingToken);
+        try
+        {
+            await foreach (var status in statuses.Reader.ReadAllAsync(stoppingToken))
+            {
+                await _pulseGenerator.Update(status);
+            }
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+        }
+        await receiving;
+    }
+
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        LogStopping(ServiceName);
+        await base.StopAsync(cancellationToken);
+        await _pulseGenerator.DisposeAsync();
+        LogStopped(ServiceName);
+    }
+
     private static (bool ResetOnStart, TimeOnly RestartTime) CommandLineArgs(string[] args, TimeOnly defaultStartTime)
     {
         var reset = args.Any(arg => arg.IsAnyOf(ResetCommands));
@@ -70,62 +111,25 @@ public class Worker : BackgroundService
         return (reset, startTime ?? defaultStartTime);
     }
 
-    private PulseGeneratorSettings? GetSettings(IConfiguration configuration) =>
+    private static PulseGeneratorSettings? GetSettings(IConfiguration configuration) =>
         configuration.GetSection(nameof(PulseGeneratorSettings))
              .Get<PulseGeneratorSettings>();
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
-    {
-        Logger.LogInformation("{service} version {version} started.", ServiceName, Assembly.GetExecutingAssembly().GetName().Version);
-        Logger.LogInformation("Settings: {settings}", PulseGenerator);
-        Logger.LogInformation("Installed sinks: {sinks}", string.Join(", ", PulseGenerator.InstalledSinksTypes));
+    [LoggerMessage(Level = LogLevel.Information, Message = "Using starting analogue time {Time}.")]
+    private partial void LogAnalogueStartTime(TimeOnly time);
 
-        var jsonOptions = new JsonSerializerOptions
-        {
-            AllowTrailingCommas = true,
-            PropertyNameCaseInsensitive = true
-        };
-        using var client = new HttpClient();
-        var href = PulseGenerator.RemoteClockTimeHref;
+    [LoggerMessage(Level = LogLevel.Information, Message = "{Service} version {Version} started.")]
+    private partial void LogStarted(string service, string? version);
 
-        var HasError = false;
-        while (await Timer.WaitForNextTickAsync(stoppingToken))
-        {
-            if (stoppingToken.IsCancellationRequested)
-            {
-                break;
-            };
-            try
-            {
-                if (HasError) await Task.Delay(PulseGenerator.ErrorWaitRetryMilliseconds, stoppingToken);
-                var response = await client.GetAsync(href, stoppingToken);
-                if (response.IsSuccessStatusCode)
-                {
-                    HasError = false;
-                    var json = await response.Content.ReadAsStringAsync(stoppingToken);
-                    var status = JsonSerializer.Deserialize<ClockStatus>(json, jsonOptions);
-                    Logger.LogInformation("Time requested: server time is {clock}",  status?.Time);
-                    if (status is not null) await PulseGenerator.Update(status);
-                }
-                else
-                {
-                    HasError = true;
-                    Logger.LogError("Responded with code {code}", response.StatusCode.ToString());
-                }
-            }
-            catch (Exception ex)
-            {
-                HasError = true;
-                Logger.LogError("Reason: {message}", ex.Message);
-            }
-        }
-    }
+    [LoggerMessage(Level = LogLevel.Information, Message = "Settings: {Settings}")]
+    private partial void LogSettings(PulseGeneratorSettings settings);
 
-    public override async Task StopAsync(CancellationToken stoppingToken)
-    {
-        Logger.LogInformation("Stopping {service}...", ServiceName);
-        Timer.Dispose();
-        await PulseGenerator.DisposeAsync();
-        Logger.LogInformation("Stopped {service}.", ServiceName);
-    }
+    [LoggerMessage(Level = LogLevel.Information, Message = "Installed sinks: {Sinks}")]
+    private partial void LogInstalledSinks(IEnumerable<string> sinks);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Stopping {Service}...")]
+    private partial void LogStopping(string service);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Stopped {Service}.")]
+    private partial void LogStopped(string service);
 }

@@ -14,6 +14,12 @@
 		<BlazorWebAssemblyOmitDebugProxyOutput>true</BlazorWebAssemblyOmitDebugProxyOutput>
 	</PropertyGroup>
 	<ItemGroup>
+		<InternalsVisibleTo Include="Tellurian.Trains.ClockPulseApp.Service.Tests" />
+	</ItemGroup>
+	<ItemGroup>
+		<InternalsVisibleTo Include="Tellurian.Trains.ClockPulseApp.Service.Tests" />
+	</ItemGroup>
+	<ItemGroup>
 		<None Remove="AnalogueTime.txt" />
 	</ItemGroup>
 	<ItemGroup>

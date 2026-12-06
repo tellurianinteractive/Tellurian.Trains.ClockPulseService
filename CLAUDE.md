@@ -23,11 +23,11 @@ dotnet run --project Service
 
 ## Architecture
 
-This is Clock Integration Service (formerly Clock Pulse Service), a .NET 11.0 Worker Service that polls the Fastclock API and forwards time and clock status to sinks: analogue clock pulses, FREMO ZN servers, UDP broadcast, etc. User documentation lives in `README.md` (sinks and contributors) and the GitHub wiki (source pages in `wiki/`). Solution file: `Clock Pulse Service.slnx`.
+This is Clock Integration Service (formerly Clock Pulse Service), a .NET 11.0 Worker Service that receives Server-Sent Events from the Fastclock API and forwards time and clock status to sinks: analogue clock pulses, FREMO ZN servers, UDP broadcast, etc. User documentation lives in `README.md` (sinks and contributors) and the GitHub wiki (source pages in `wiki/`). Solution file: `Clock Pulse Service.slnx`.
 
 ### Core Flow
 
-**Program.cs** sets up DI and registers `Worker` as a `BackgroundService`. **Worker.cs** polls the Fastclock API on a configurable interval (default 2s), deserializes `ClockStatus`, and passes it to **PulseGenerator.cs**. The pulse generator determines whether to pulse (positive/negative/zero voltage), fast-forward (when >1 minute behind), or do nothing, then delegates to sinks.
+**Program.cs** sets up DI and registers `Worker` as a `BackgroundService`. **Worker.cs** starts **ClockEventsReceiver.cs**, which reads the clock's event stream (`IClockEventsClient` from the Contracts package), applies each event to a `ClockStatusBuilder`, and writes the built `ClockStatus` to a channel that keeps only the latest status. The Worker passes each status to **PulseGenerator.cs**. Receiving is separate from processing, so a long fast-forward never delays reading the stream (missed heartbeats would drop the connection). On a lost connection the receiver waits `ReconnectDelaySeconds` and reconnects with a new builder; each connection starts with a full snapshot. The pulse generator determines whether to pulse (positive/negative/zero voltage), fast-forward (when >1 minute behind), or do nothing, then delegates to sinks.
 
 ### Sink System
 
@@ -45,11 +45,11 @@ Sinks implement `IPulseSink` (required, since all sinks are held as `IPulseSink`
 - Analogue clock time is persisted to `AnalogueTime.txt` for recovery across restarts
 - Worker accepts CLI args: `-r` for reset, `-t HH:mm` for time override
 - One failing sink does not affect others — errors are handled per-sink
-- External dependency: `Tellurian.Trains.MeetingApp.Contracts` provides the `ClockStatus` model from the Fastclock API
+- External dependency: `Tellurian.Trains.MeetingApp.Contracts` provides the `ClockStatus` model, the SSE client and `ClockStatusBuilder` for the Fastclock API
 
 ### Test Setup
 
-Tests use **MSTest** with **Moq** for mocking. Test helpers `MonitoringPulseSink` and `FailingPulseSink` are in the test project for observing and fault-testing pulse behavior.
+Tests use **MSTest** with **Moq** for mocking. Test helpers `MonitoringPulseSink`, `FailingPulseSink`, `TestClockEventsClient` (plays scripted SSE connections) and `RecordingLogger` are in the test project for observing and fault-testing pulse behavior.
 
 ### Deployment
 

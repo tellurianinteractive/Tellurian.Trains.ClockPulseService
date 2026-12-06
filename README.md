@@ -3,7 +3,7 @@
 **Clock Integration Service connects the [*Fastclock*](https://github.com/tellurianinteractive/Tellurian.Trains.ModuleMeetingApp/wiki/API-Guidelines)
 used at model railway meetings to clocks, displays and systems in the hall.**
 
-It polls the Fastclock API and forwards the time and clock status to one or more *sinks*.
+It receives the time and clock status from the Fastclock as Server-Sent Events (SSE) and forwards the time and clock status to one or more *sinks*.
 Each sink talks to a particular kind of hardware or protocol, and you can run several at once.
 Driving pulse-controlled analogue clocks is one of these sinks; there are others too.
 

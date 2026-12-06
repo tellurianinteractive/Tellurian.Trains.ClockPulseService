@@ -1,5 +1,4 @@
 ﻿using System.Text;
-using System.Web;
 using Tellurian.Trains.ClockPulseApp.Service.Sinks;
 
 namespace Tellurian.Trains.ClockPulseApp.Service;
@@ -7,18 +6,16 @@ namespace Tellurian.Trains.ClockPulseApp.Service;
 public sealed class PulseGeneratorSettings
 {
     public string ClockName { get; set; } = "Demo";
-    public string RemoteClockServerHref { get; set; } = "https://fastclock.azurewebsites.net";
-    public string LocalClockServerHref { get; set; } = "http://localhost:5000";
+    public string RemoteServerHref { get; set; } = "https://fastclock.azurewebsites.net";
+    public string LocalServerHref { get; set; } = "http://localhost:5000";
     public bool UseRemoteClock { get; set; }
-    public string ClockTimeHref => $"{ClockServerHref}/api/clocks/{HttpUtility.UrlEncode(ClockName)}/time?user=Analogue%20Clocks";
-    private string ClockServerHref => UseRemoteClock ? RemoteClockServerHref : LocalClockServerHref;
+    public string ClockServerHref => UseRemoteClock ? RemoteServerHref : LocalServerHref;
     public string AnalogueClockStartTime { get; set; } = "06:00";
     public bool Use12HourClock { get; set; } = false;
     public bool FlipPolarity { get; set; } = false;
-    public int PollIntervalSeconds { get; set; }
     public int PulseDurationMilliseconds { get; init; }
     public int FastForwardIntervalMilliseconds { get; init; }
-    public int ErrorWaitRetrySeconds { get; init; } = 60;
+    public int ReconnectDelaySeconds { get; init; } = 5;
     public int SessionEndedIndicationSeconds { get; init; } = 5;
     public UdpBroadcastSettings UdpBroadcastSink { get; set; } = new();
     public SerialPulseSinkSettings SerialPulseSink { get; init; } = new();
@@ -27,8 +24,9 @@ public sealed class PulseGeneratorSettings
     public override string ToString()
     {
         var text = new StringBuilder(200);
-        text.AppendLine($"Clock time href: {ClockTimeHref}");
-        text.AppendLine($"Poll interval seconds: {PollIntervalSeconds}");
+        text.AppendLine($"Clock server: {ClockServerHref}");
+        text.AppendLine($"Clock name: {ClockName}");
+        text.AppendLine($"Reconnect delay: {ReconnectDelaySeconds} s");
         text.AppendLine($"Analogue clock start time: {AnalogueClockStartTime}");
         text.AppendLine($"Use 12 hour clock: {Use12HourClock}");
         text.AppendLine($"Pulse duration: {PulseDurationMilliseconds} ms");
