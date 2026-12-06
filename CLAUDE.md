@@ -54,3 +54,7 @@ Tests use **MSTest** with **Moq** for mocking. Test helpers `MonitoringPulseSink
 ### Deployment
 
 `Service/Scripts/deploy.sh` handles Linux deployment with optional systemd service installation (`-i` flag). The build produces self-contained executables for win-x64, win-arm64, linux-arm, linux-arm64, with automatic ZIP packaging on publish.
+
+## Code Review
+
+Reviews and the definition of done follow the user-level `tellurian-review` skill, the strict baseline common to all Tellurian.Trains repos. Rules in this file add to it; where they contradict it, raise the conflict.
