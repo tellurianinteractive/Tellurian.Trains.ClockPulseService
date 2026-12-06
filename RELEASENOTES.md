@@ -1,4 +1,31 @@
 # Release Notes
+## Release 4.0.0
+Released 2026-12-06
+> The major version now follows the Fastclock release: Clock Integration Service 4.0 works with Fastclock 4.0 and later.
+- **Updates arrive as they happen.** The service now keeps a connection open to the Fastclock server and receives each change as Server-Sent Events, instead of asking every two seconds.
+  If the connection is lost, it connects again after `ReconnectDelaySeconds` (default 5), and each new connection starts with the clock's full status.
+  > NOTE: This needs Fastclock 4.0 or later, both for a local clock server and the cloud clock. With an older server, the service logs that the clock was not found and keeps retrying.
+  - `PollIntervalSeconds` is no longer used. An `appsettings.json` that still has it works unchanged.
+  - The clock's list of users now shows *Clock Integration Service* instead of *Analogue Clocks*.
+- **New ServerSentEventsSink** broadcasts the clock's Server-Sent Events over UDP on the local network, in the same format as the Fastclock server, so apps on the same Wi-Fi can follow the clock without connecting to the server. It resends the full clock state at every heartbeat for apps that start listening later. See [Sinks](https://github.com/tellurianinteractive/Tellurian.Trains.ClockPulseService/wiki/Sinks).
+- **Analogue clocks always catch up with the game time**, also while the clock is stopped, for example after the clock is reset to a new session. They never follow real time.
+- **ZNServerSink sends game time only.** Before, it also sent real time when the Fastclock showed real time.
+- **Start and stop indications**, such as the RPi Relay Board lamp or alarm and the UDP characters, are given once per change. A break now also shows as stopped, as do pauses and real-time mode.
+- **For sink developers:** the sink interfaces now carry the Fastclock events as they are. See [Writing a Sink](https://github.com/tellurianinteractive/Tellurian.Trains.ClockPulseService/wiki/Writing-a-Sink).
+- **Fixed: `LocalServerHref` and `RemoteServerHref` were ignored.** Since release 1.11.0 the service always used the default addresses, whatever `appsettings.json` said. The settings now work as documented.
+- **Fixed: the `-r` and `-t` command line options did nothing** once `AnalogueTime.txt` existed. They now reset the analogue time as documented, and `-R` works too.
+  `-t` without a time, or with an invalid time such as `7:30`, no longer stops the service: it logs a warning and uses `AnalogueClockStartTime`.
+- **Fixed: SerialPortSink never opened the serial port**, so no pulses reached the clocks. `DtrOnly` also works again: it uses DTR for both positive and negative pulses.
+- **Fixed: ZNServerSink discovery.**
+  - Discovery now keeps trying for `DiscoverySeconds` (new setting, default 5) instead of giving up after half a second, and no longer stops at once on Windows when no ZN server is listening.
+  - A ZN server that starts after the service is now found: discovery is retried every minute until a server answers.
+  - A time change no longer waits while the ZN server is being looked for, so pulses to the other sinks are not delayed. The latest time is sent as soon as the server is found.
+- **Fixed: analogue clocks fast-forwarded at 12:59 to 1:00** on 12-hour clocks, and at 23:59 to 00:00 on 24-hour clocks. They now get a single ordinary pulse.
+- **Fixed: a sink that failed when fast-forwarding started or stopped stopped the pulses to all sinks.** Now only that sink is affected, as for all other signals.
+- **A damaged `AnalogueTime.txt` no longer stops the service.** If the file cannot be read or does not hold a valid time, the service logs a warning and starts from `AnalogueClockStartTime`. A status with an invalid time is also logged and skipped.
+- **Invalid settings are reported at startup**, with a message naming each wrong setting, instead of failing later. For example a negative `ReconnectDelaySeconds`, a server address that is not a URL, or an `AnalogueClockStartTime` that is not `HH:mm`.
+- **Log levels in `appsettings.json` now take effect.** Before, they were ignored and the service always logged at Information level.
+- Maintenance: stricter code analysis, more and faster tests, and CI on every push and pull request.
 ## Release 2.0.1
 Release date 2026-11-25
 - **Fixed ZNServerSink time with 12-hour analogue clocks.** When `Use12HourClock` was set, the ZN server could get the wrong time: 06:00 instead of 18:00, and times that drifted across noon. It could also start from the saved analogue clock time instead of the Fastclock time.
