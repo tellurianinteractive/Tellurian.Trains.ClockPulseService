@@ -1,34 +1,49 @@
-﻿namespace Tellurian.Trains.ClockPulseApp.Service.Tests;
+namespace Tellurian.Trains.ClockPulseApp.Service.Tests;
 
-public partial class PulseGeneratorTests
+internal sealed class MonitoringPulseSink : IPulseSink, IStatusSink, IAnalogueClockStatus
 {
-    internal class MonitoringPulseSink : IPulseSink, IStatusSink
+    private readonly List<int> _voltages = [];
+
+    public IReadOnlyList<int> Voltages => _voltages;
+    public bool IsRunning { get; private set; }
+    public bool IsCompleted { get; private set; }
+    public int StoppedCount { get; private set; }
+    public int FastForwardCount { get; private set; }
+
+    public Task PositiveVoltageAsync() => Record(12);
+    public Task NegativeVoltageAsync() => Record(-12);
+    public Task ZeroVoltageAsync() => Record(0);
+
+    public Task ClockIsStartedAsync()
     {
-        private readonly List<VoltageChange> voltageChanges = [];
-        public IEnumerable<VoltageChange> VoltageChanges => voltageChanges;
-        public Task NegativeVoltageAsync()
-        {
-            voltageChanges.Add(new(DateTimeOffset.Now, -12));
-            return Task.CompletedTask;
-        }
+        IsRunning = true;
+        return Task.CompletedTask;
+    }
 
-        public Task PositiveVoltageAsync()
-        {
-            voltageChanges.Add(new(DateTimeOffset.Now, 12));
-            return Task.CompletedTask;
-        }
+    public Task ClockIsStoppedAsync()
+    {
+        IsRunning = false;
+        StoppedCount++;
+        return Task.CompletedTask;
+    }
 
-        public Task ZeroVoltageAsync()
-        {
-            voltageChanges.Add(new(DateTimeOffset.Now, 0));
-            return Task.CompletedTask;
-        }
+    public Task SessionIsCompletedAsync()
+    {
+        IsCompleted = true;
+        return Task.CompletedTask;
+    }
 
-        public bool IsRunning { get; private set; }
-        public bool IsCompleted { get; private set; }
-        public Task ClockIsStartedAsync() { IsRunning = true; return Task.CompletedTask; }
-        public Task ClockIsStoppedAsync() { IsRunning = false; return Task.CompletedTask; }
-        public Task SessionIsCompletedAsync() { IsRunning = true; IsCompleted = true; return Task.CompletedTask; }
+    public Task AnalogueClocksAreFastForwardingAsync()
+    {
+        FastForwardCount++;
+        return Task.CompletedTask;
+    }
+
+    public Task AnalogueClocksStoppedFastForwardingAsync() => Task.CompletedTask;
+
+    private Task Record(int voltage)
+    {
+        _voltages.Add(voltage);
+        return Task.CompletedTask;
     }
 }
-

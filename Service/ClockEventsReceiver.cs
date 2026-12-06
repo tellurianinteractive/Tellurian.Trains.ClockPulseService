@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Threading.Channels;
 using Tellurian.Trains.MeetingApp.Contracts;
@@ -5,7 +6,7 @@ using Tellurian.Trains.MeetingApp.Contracts.Events;
 
 namespace Tellurian.Trains.ClockPulseApp.Service;
 
-internal sealed partial class ClockEventsReceiver(IClockEventsClient client, string clockName, string? clientVersion, TimeSpan reconnectDelay, ILogger logger)
+internal sealed partial class ClockEventsReceiver(IClockEventsClient client, string clockName, string? clientVersion, TimeSpan reconnectDelay, TimeProvider timeProvider, ILogger logger)
 {
     public const string UserName = Worker.ServiceName;
 
@@ -13,6 +14,7 @@ internal sealed partial class ClockEventsReceiver(IClockEventsClient client, str
     private readonly string _clockName = clockName;
     private readonly string? _clientVersion = clientVersion;
     private readonly TimeSpan _reconnectDelay = reconnectDelay;
+    private readonly TimeProvider _timeProvider = timeProvider;
     private readonly ILogger _logger = logger;
 
     public async Task ReceiveAsync(ChannelWriter<ClockStatus> statuses, CancellationToken cancellationToken = default)
@@ -23,7 +25,7 @@ internal sealed partial class ClockEventsReceiver(IClockEventsClient client, str
             {
                 await ReceiveFromOneConnectionAsync(statuses, cancellationToken);
                 LogReconnecting(_clockName, _reconnectDelay.TotalSeconds);
-                await Task.Delay(_reconnectDelay, cancellationToken);
+                await Task.Delay(_reconnectDelay, _timeProvider, cancellationToken);
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -35,6 +37,7 @@ internal sealed partial class ClockEventsReceiver(IClockEventsClient client, str
         }
     }
 
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "Any failure of a connection is logged and followed by a reconnect; the service must keep running.")]
     private async Task ReceiveFromOneConnectionAsync(ChannelWriter<ClockStatus> statuses, CancellationToken cancellationToken)
     {
         var builder = new ClockStatusBuilder();
@@ -64,7 +67,7 @@ internal sealed partial class ClockEventsReceiver(IClockEventsClient client, str
         }
         catch (Exception ex)
         {
-            LogConnectionLost(_clockName, ex.Message, ex);
+            LogConnectionLost(_clockName, ex.GetType().Name, ex.Message);
         }
     }
 
@@ -80,8 +83,9 @@ internal sealed partial class ClockEventsReceiver(IClockEventsClient client, str
     [LoggerMessage(Level = LogLevel.Error, Message = "Clock {ClockName} was not found. Check ClockName, and that the clock server is a version with Server-Sent Events.")]
     private partial void LogClockNotFound(string clockName, Exception exception);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Clock {ClockName} connection lost: {Reason}")]
-    private partial void LogConnectionLost(string clockName, string reason, Exception exception);
+    // Without the exception object: a stack trace at every reconnect would flood the log during a server outage.
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Clock {ClockName} connection lost ({ErrorType}): {Reason}")]
+    private partial void LogConnectionLost(string clockName, string errorType, string reason);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Clock {ClockName} reconnecting in {Seconds} s.")]
     private partial void LogReconnecting(string clockName, double seconds);

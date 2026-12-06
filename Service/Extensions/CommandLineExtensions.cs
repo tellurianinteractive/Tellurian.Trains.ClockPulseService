@@ -1,14 +1,9 @@
-using System.Globalization;
-
 namespace Tellurian.Trains.ClockPulseApp.Service.Extensions;
-
-internal sealed record CommandLineOptions(bool ResetOnStart, TimeOnly RestartTime, string? InvalidStartTime = null);
 
 internal static class CommandLineExtensions
 {
     private const string ResetOption = "-r";
     private const string TimeOption = "-t";
-    private const string TimeFormat = "HH:mm";
 
     extension(string[] args)
     {
@@ -21,7 +16,7 @@ internal static class CommandLineExtensions
                 return new(reset, defaultStartTime);
             }
             var time = args[timeIndex];
-            return TimeOnly.TryParseExact(time, TimeFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var startTime)
+            return time.TryAsTimeOnly(out var startTime)
                 ? new(reset, startTime)
                 : new(reset, defaultStartTime, time);
         }

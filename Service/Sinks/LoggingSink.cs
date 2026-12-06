@@ -1,63 +1,53 @@
-﻿namespace Tellurian.Trains.ClockPulseApp.Service.Sinks;
+namespace Tellurian.Trains.ClockPulseApp.Service.Sinks;
 
-public sealed class LoggingSink(ILogger logger) : IPulseSink, IStatusSink, IControlSink, IAnalogueClockStatus
+internal sealed partial class LoggingSink(ILogger logger) : IPulseSink, IStatusSink, IControlSink, IAnalogueClockStatus
 {
-    private readonly ILogger Logger = logger ?? throw new ArgumentNullException(nameof(logger));
-    public Task NegativeVoltageAsync()
+    private readonly ILogger _logger = logger;
+
+    public Task PositiveVoltageAsync() => Logged(LogPositiveVoltage);
+    public Task NegativeVoltageAsync() => Logged(LogNegativeVoltage);
+    public Task ZeroVoltageAsync() => Logged(LogZeroVoltage);
+    public Task InitializeAsync(TimeOnly analogueStartTime) => Logged(() => LogInitialized(analogueStartTime));
+    public Task CleanupAsync() => Logged(LogCleanedUp);
+    public Task ClockIsStartedAsync() => Logged(LogClockStarted);
+    public Task ClockIsStoppedAsync() => Logged(LogClockStopped);
+    public Task SessionIsCompletedAsync() => Logged(LogSessionCompleted);
+    public Task AnalogueClocksAreFastForwardingAsync() => Logged(LogFastForwardStarted);
+    public Task AnalogueClocksStoppedFastForwardingAsync() => Logged(LogFastForwardStopped);
+
+    private static Task Logged(Action log)
     {
-        Logger.LogInformation("\x1B[1m\x1B[31mNegative voltage\x1B[39m\x1B[22m");
+        log();
         return Task.CompletedTask;
     }
 
-    public Task PositiveVoltageAsync()
-    {
-        Logger.LogInformation("\x1B[1m\x1B[32mPositive voltage\x1B[39m\x1B[22m");
-        return Task.CompletedTask;
-    }
+    [LoggerMessage(Level = LogLevel.Information, Message = "\x1B[1m\x1B[32mPositive voltage\x1B[39m\x1B[22m")]
+    private partial void LogPositiveVoltage();
 
-    public Task ZeroVoltageAsync()
-    {
-        Logger.LogInformation("\x1B[1m\x1B[36mZero voltage\x1B[39m\x1B[22m");
-        return Task.CompletedTask;
-    }
+    [LoggerMessage(Level = LogLevel.Information, Message = "\x1B[1m\x1B[31mNegative voltage\x1B[39m\x1B[22m")]
+    private partial void LogNegativeVoltage();
 
-    public Task InitializeAsync(TimeOnly analogueTime)
-    {
-        Logger.LogInformation("Initialized logging sink with analogue time {time:T}.", analogueTime);
-        return Task.CompletedTask;
-    }
+    [LoggerMessage(Level = LogLevel.Information, Message = "\x1B[1m\x1B[36mZero voltage\x1B[39m\x1B[22m")]
+    private partial void LogZeroVoltage();
 
-    public Task CleanupAsync()
-    {
-        Logger.LogInformation("Cleaned up logging sink.");
-        return Task.CompletedTask;
-    }
+    [LoggerMessage(Level = LogLevel.Information, Message = "Initialized logging sink with analogue time {AnalogueTime}.")]
+    private partial void LogInitialized(TimeOnly analogueTime);
 
-    public Task ClockIsStartedAsync()
-    {
-        Logger.LogInformation("Clock was \x1B[1m\x1B[32mstarted\x1B[39m\x1B[22m.");
-        return Task.CompletedTask;
-    }
-    public Task ClockIsStoppedAsync()
-    {
-        Logger.LogInformation("Clock was \x1B[1m\x1B[31mstopped\x1B[39m\x1B[22m.");
-        return Task.CompletedTask;
-    }
-    public Task SessionIsCompletedAsync()
-    {
-        Logger.LogInformation("Session is \x1B[1m\x1B[31mcompleted\x1B[39m\x1B[22m.");
-        return Task.CompletedTask;
-    }
+    [LoggerMessage(Level = LogLevel.Information, Message = "Cleaned up logging sink.")]
+    private partial void LogCleanedUp();
 
-    public Task AnalogueClocksAreFastForwardingAsync()
-    {
-        Logger.LogInformation("Clock was starting fast forwarding.");
-        return Task.CompletedTask;
-    }
+    [LoggerMessage(Level = LogLevel.Information, Message = "Clock was \x1B[1m\x1B[32mstarted\x1B[39m\x1B[22m.")]
+    private partial void LogClockStarted();
 
-    public Task AnalogueClocksStoppedFastForwardingAsync()
-    {
-        Logger.LogInformation("Clock was stopping fast forwarding.");
-        return Task.CompletedTask;
-    }
+    [LoggerMessage(Level = LogLevel.Information, Message = "Clock was \x1B[1m\x1B[31mstopped\x1B[39m\x1B[22m.")]
+    private partial void LogClockStopped();
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Session is \x1B[1m\x1B[31mcompleted\x1B[39m\x1B[22m.")]
+    private partial void LogSessionCompleted();
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Analogue clocks started fast-forwarding.")]
+    private partial void LogFastForwardStarted();
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Analogue clocks stopped fast-forwarding.")]
+    private partial void LogFastForwardStopped();
 }

@@ -1,13 +1,18 @@
 <Project Sdk="MSTest.Sdk/4.5.3">
   <PropertyGroup>
+    <TargetFramework>$(AppTargetFramework)</TargetFramework>
     <RootNamespace>Tellurian.Trains.ClockPulseApp.Service.Tests</RootNamespace>
     <AssemblyName>Tellurian.Trains.ClockPulseApp.Service.Tests</AssemblyName>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Moq" Version="4.21.0" />
+    <ProjectReference Include="..\Service\Service.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="..\Service\Service.csproj" />
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.0.1" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="..\Service\appsettings.json" Link="ShippedSettings\appsettings.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\Service\appsettings.Development.json" Link="ShippedSettings\appsettings.Development.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

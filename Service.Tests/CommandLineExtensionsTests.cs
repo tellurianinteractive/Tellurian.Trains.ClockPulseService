@@ -3,7 +3,7 @@ using Tellurian.Trains.ClockPulseApp.Service.Extensions;
 namespace Tellurian.Trains.ClockPulseApp.Service.Tests;
 
 [TestClass]
-public sealed class CommandLineExtensionsTests
+internal sealed class CommandLineExtensionsTests
 {
     private static readonly TimeOnly DefaultStartTime = new(6, 0);
 

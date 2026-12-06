@@ -2,3 +2,12 @@ root = true
 
 [*]
 end_of_line = lf
+
+[*.cs]
+# This is an application: there is no SynchronizationContext, so ConfigureAwait(false) has no effect.
+# The csharp skill uses ConfigureAwait only in reusable library code.
+dotnet_diagnostic.CA2007.severity = none
+
+[Service.Tests/**.cs]
+# MSTest creates the internal test classes by reflection ([assembly: DiscoverInternals]), which CA1812 cannot see.
+dotnet_diagnostic.CA1812.severity = none

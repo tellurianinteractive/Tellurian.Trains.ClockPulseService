@@ -1,12 +1,15 @@
-﻿using Tellurian.Trains.MeetingApp.Contracts;
+using Tellurian.Trains.MeetingApp.Contracts;
 
 namespace Tellurian.Trains.ClockPulseApp.Service.Extensions;
+
 internal static class ClockStatusExtensions
 {
-    public static bool WasStopped(this ClockStatus status, ClockStatus? previous) =>
-        previous is not null && previous.IsRunning && !status.IsRunning || status.IsCompleted || status.IsRealtime || status.IsPaused || status.IsUnavailable;
+    extension(ClockStatus status)
+    {
+        public bool WasStopped(ClockStatus? previous) =>
+            previous is not null && previous.IsRunning && !status.IsRunning || status.IsCompleted || status.IsRealtime || status.IsPaused || status.IsUnavailable;
 
-    public static bool WasStarted(this ClockStatus status, ClockStatus? previous) =>
-        (previous is null || !previous.IsRunning) && status.IsRunning && !status.IsRealtime && !status.IsPaused && !status.IsUnavailable;
+        public bool WasStarted(ClockStatus? previous) =>
+            (previous is null || !previous.IsRunning) && status.IsRunning && !status.IsRealtime && !status.IsPaused && !status.IsUnavailable;
+    }
 }
-

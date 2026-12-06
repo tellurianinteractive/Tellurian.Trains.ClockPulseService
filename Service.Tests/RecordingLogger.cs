@@ -3,8 +3,6 @@ using System.Collections.Concurrent;
 
 namespace Tellurian.Trains.ClockPulseApp.Service.Tests;
 
-internal sealed record LogEntry(LogLevel Level, string Message, Exception? Exception);
-
 internal sealed class RecordingLogger : ILogger
 {
     private readonly ConcurrentQueue<LogEntry> _entries = new();

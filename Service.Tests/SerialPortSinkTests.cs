@@ -1,56 +1,71 @@
-﻿using System.IO.Ports;
+using Microsoft.Extensions.Logging;
+using Tellurian.Trains.ClockPulseApp.Service.Sinks;
 
 namespace Tellurian.Trains.ClockPulseApp.Service.Tests;
 
 [TestClass]
-public class SerialPortSinkTests
+internal sealed class SerialPortSinkTests
 {
-    const string portName = "COM3";
-    const int pauseMilliseconds = 1000;
-
+    private readonly RecordingLogger _logger = new();
 
     [TestMethod]
-    public async Task SetDtr()
+    public async Task InitializeOpensPort()
     {
-        if (IsSerialPortAvailable(portName))
-        {
-            using var target = new SerialPort(portName)
-            {
-                Handshake = Handshake.RequestToSend,
-                DtrEnable = true,
-            };
-            await Task.Delay(pauseMilliseconds, TestContext.CancellationToken);
-            target.DtrEnable = false;
-            await Task.Delay(pauseMilliseconds, TestContext.CancellationToken);
-        }
-        else
-        {
-            Assert.Inconclusive("Serial port not available");
-        }
+        using var port = new TestSerialPort();
+        using var target = new SerialPortSink(port, dtrOnly: false, _logger);
+
+        await target.InitializeAsync(new TimeOnly(6, 0));
+
+        Assert.IsTrue(port.IsOpen);
     }
 
     [TestMethod]
-    public async Task SetRts()
+    public async Task PositiveSetsDtrNegativeSetsRtsZeroClearsBoth()
     {
-        if (IsSerialPortAvailable(portName))
-        {
+        using var port = new TestSerialPort();
+        using var target = await CreateInitializedTargetAsync(port, dtrOnly: false);
 
-            using var target = new SerialPort(portName)
-            {
-                Handshake = Handshake.RequestToSend,
-                RtsEnable = true
-            };
-            await Task.Delay(pauseMilliseconds, TestContext.CancellationToken);
-            target.RtsEnable = false;
-            await Task.Delay(pauseMilliseconds, TestContext.CancellationToken);
-        }
-        else
-        {
-            Assert.Inconclusive("Serial port not available");
-        }
+        await target.PositiveVoltageAsync();
+        Assert.IsTrue(port.DtrEnable);
+        Assert.IsFalse(port.RtsEnable);
+
+        await target.NegativeVoltageAsync();
+        Assert.IsFalse(port.DtrEnable);
+        Assert.IsTrue(port.RtsEnable);
+
+        await target.ZeroVoltageAsync();
+        Assert.IsFalse(port.DtrEnable);
+        Assert.IsFalse(port.RtsEnable);
     }
 
-    static bool IsSerialPortAvailable(string portName) => SerialPort.GetPortNames().Contains(portName);
+    [TestMethod]
+    public async Task DtrOnlyUsesDtrForNegativePulses()
+    {
+        using var port = new TestSerialPort();
+        using var target = await CreateInitializedTargetAsync(port, dtrOnly: true);
 
-    public TestContext TestContext { get; set; }
+        await target.NegativeVoltageAsync();
+
+        Assert.IsTrue(port.DtrEnable);
+        Assert.IsFalse(port.RtsEnable);
+    }
+
+    [TestMethod]
+    public async Task PortThatCannotOpenIsLoggedAndPulsesAreIgnored()
+    {
+        using var port = new TestSerialPort(new UnauthorizedAccessException("In use."));
+        using var target = await CreateInitializedTargetAsync(port, dtrOnly: false);
+
+        await target.PositiveVoltageAsync();
+
+        Assert.IsFalse(port.DtrEnable);
+        Assert.Contains(e => e.Level == LogLevel.Critical && e.Exception is UnauthorizedAccessException, _logger.Entries);
+    }
+
+    private async Task<SerialPortSink> CreateInitializedTargetAsync(TestSerialPort port, bool dtrOnly)
+    {
+        var target = new SerialPortSink(port, dtrOnly, _logger);
+        await target.InitializeAsync(new TimeOnly(6, 0));
+        return target;
+    }
 }

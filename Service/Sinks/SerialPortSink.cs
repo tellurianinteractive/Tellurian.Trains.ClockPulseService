@@ -1,90 +1,75 @@
-﻿using System.IO.Ports;
+using System.Diagnostics.CodeAnalysis;
 
 namespace Tellurian.Trains.ClockPulseApp.Service.Sinks;
 
-/// <summary>
-/// Signals pulses by the handshaking wires DTR and RTS.
-/// While RTS remains high a positive clock voltage should be on.
-/// While DTR remains high a negative clock voltage should be on.
-/// </summary>
-public sealed class SerialPortSink(string portName, ILogger logger) : IControlSink, IPulseSink, IDisposable
+// DTR high gives positive clock voltage and RTS high negative; with dtrOnly, DTR is used for both.
+internal sealed partial class SerialPortSink(ISerialPort port, bool dtrOnly, ILogger logger) : IControlSink, IPulseSink, IDisposable
 {
-    private SerialPort? Port;
-    private readonly ILogger Logger = logger;
-    private readonly string PortName = portName;
+    private readonly ISerialPort _port = port;
+    private readonly bool _dtrOnly = dtrOnly;
+    private readonly ILogger _logger = logger;
+    private bool _isOpen;
 
-    public Task NegativeVoltageAsync()
+    [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "The sink owns the adapter and disposes it in Dispose.")]
+    public SerialPortSink(string portName, bool dtrOnly, ILogger logger) : this(new SerialPortAdapter(portName), dtrOnly, logger)
     {
-        try
-        {
-            if (Port is not null) Port.RtsEnable = true;
-        }
-        catch (IOException ex)
-        {
-            Logger.LogError(ex, "Serial port error.");
-        }
-        return Task.CompletedTask;
     }
 
-    public Task PositiveVoltageAsync()
-    {
-        try
-        {
-            if (Port is not null) Port.DtrEnable = true;
-        }
-        catch (IOException ex)
-        {
-            Logger.LogError(ex, "Serial port error.");
-        }
-        return Task.CompletedTask;
-    }
+    public Task PositiveVoltageAsync() => SetLines(dtr: true, rts: false);
 
-    public Task ZeroVoltageAsync()
-    {
-        try
-        {
-            if (Port is not null) { Port.RtsEnable = false; Port.DtrEnable = false; }
-        }
-        catch (IOException ex)
-        {
-            Logger.LogError(ex, "Serial port error.");
-        }
-        return Task.CompletedTask;
-    }
+    public Task NegativeVoltageAsync() => _dtrOnly ? SetLines(dtr: true, rts: false) : SetLines(dtr: false, rts: true);
+
+    public Task ZeroVoltageAsync() => SetLines(dtr: false, rts: false);
 
     public Task InitializeAsync(TimeOnly analogueStartTime)
     {
         try
         {
-            Port = new(PortName)
-            {
-                Handshake = Handshake.None,
-                RtsEnable = false,
-                DtrEnable = false
-            };
-            Logger.LogInformation("Serial port pulse sink started.");
+            _port.Open();
+            _isOpen = true;
+            LogStarted(_port.PortName);
         }
-        catch (IOException ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
         {
-            Logger.LogCritical(ex, "Serial port {portName} failed:", PortName);
+            LogOpenFailed(_port.PortName, ex);
         }
         return Task.CompletedTask;
     }
 
     public Task CleanupAsync()
     {
-        Port?.Dispose();
-        Port = null;
-        Logger.LogInformation("Serial port pulse sink stopped.");
+        _isOpen = false;
+        _port.Dispose();
+        LogStopped(_port.PortName);
         return Task.CompletedTask;
     }
 
-    public void Dispose() => Port?.Dispose();
-}
+    public void Dispose() => _port.Dispose();
 
-public static class SerialPulseSinkExtensions
-{
-    public static bool IsValidSerialPortName(this string? name) =>
-        !string.IsNullOrWhiteSpace(name) && name.ToUpperInvariant().StartsWith("COM", StringComparison.OrdinalIgnoreCase);
-}
+    private Task SetLines(bool dtr, bool rts)
+    {
+        if (!_isOpen) return Task.CompletedTask;
+        try
+        {
+            _port.DtrEnable = dtr;
+            _port.RtsEnable = rts;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException)
+        {
+            LogLineFailed(_port.PortName, ex);
+        }
+        return Task.CompletedTask;
+    }
 
+    [LoggerMessage(Level = LogLevel.Information, Message = "Serial port pulse sink started on {PortName}.")]
+    private partial void LogStarted(string portName);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Serial port pulse sink stopped on {PortName}.")]
+    private partial void LogStopped(string portName);
+
+    [LoggerMessage(Level = LogLevel.Critical, Message = "Serial port {PortName} could not be opened.")]
+    private partial void LogOpenFailed(string portName, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Serial port {PortName} failed to set DTR/RTS.")]
+    private partial void LogLineFailed(string portName, Exception exception);
+}

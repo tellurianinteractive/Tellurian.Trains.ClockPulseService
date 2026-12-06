@@ -1,5 +1,6 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk.Worker">
 	<PropertyGroup>
+		<TargetFramework>$(AppTargetFramework)</TargetFramework>
 		<RootNamespace>Tellurian.Trains.ClockPulseApp.Service</RootNamespace>
 		<AssemblyName>Tellurian.Trains.ClockPulseApp.Service</AssemblyName>
 		<UserSecretsId>dotnet-Service-32E57495-7D30-4F2C-9B1D-C42CC55595EC</UserSecretsId>
@@ -13,9 +14,6 @@
 	<PropertyGroup Condition=" '$(Configuration)' == 'Release' ">
 		<BlazorWebAssemblyOmitDebugProxyOutput>true</BlazorWebAssemblyOmitDebugProxyOutput>
 	</PropertyGroup>
-	<ItemGroup>
-		<InternalsVisibleTo Include="Tellurian.Trains.ClockPulseApp.Service.Tests" />
-	</ItemGroup>
 	<ItemGroup>
 		<InternalsVisibleTo Include="Tellurian.Trains.ClockPulseApp.Service.Tests" />
 	</ItemGroup>

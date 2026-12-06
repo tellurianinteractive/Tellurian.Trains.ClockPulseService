@@ -1,6 +1,8 @@
+using Microsoft.Extensions.Options;
 using Tellurian.Trains.ClockPulseApp.Service;
+using Tellurian.Trains.ClockPulseApp.Service.Settings;
 
-IHost host = Host.CreateDefaultBuilder(args)
+var host = Host.CreateDefaultBuilder(args)
     .ConfigureLogging(logging => logging.AddSimpleConsole(options =>
     {
         options.IncludeScopes = false;
@@ -9,11 +11,16 @@ IHost host = Host.CreateDefaultBuilder(args)
     }))
     .ConfigureServices((context, services) =>
     {
-        var configuration = context.Configuration;
-        services.AddHostedService<Worker>(provider => new Worker(args, configuration, context.HostingEnvironment, provider.GetRequiredService<ILoggerFactory>().CreateLogger(Worker.ServiceName)));
-        services.Configure<PulseGeneratorSettings>(
-            configuration.GetSection(nameof(PulseGeneratorSettings)));
-
+        services.AddSingleton(TimeProvider.System);
+        services.AddSingleton<IValidateOptions<PulseGeneratorSettings>, PulseGeneratorSettingsValidator>();
+        services.AddOptions<PulseGeneratorSettings>()
+            .Bind(context.Configuration.GetSection(nameof(PulseGeneratorSettings)))
+            .ValidateOnStart();
+        services.AddHostedService(provider => new Worker(
+            args,
+            provider.GetRequiredService<IOptions<PulseGeneratorSettings>>(),
+            provider.GetRequiredService<TimeProvider>(),
+            provider.GetRequiredService<ILoggerFactory>().CreateLogger(Worker.ServiceName)));
     })
     .Build();
 

@@ -8,7 +8,7 @@ using Tellurian.Trains.MeetingApp.Contracts.Models;
 namespace Tellurian.Trains.ClockPulseApp.Service.Tests;
 
 [TestClass]
-public sealed class ClockEventsReceiverTests
+internal sealed class ClockEventsReceiverTests
 {
     private const string ClockName = "Demo";
     private const string ClientVersion = "2.1.0";
@@ -46,7 +46,7 @@ public sealed class ClockEventsReceiverTests
         Assert.AreEqual("07:00", statuses[1].Time, "The second connection must start with a new builder, so its first status is its complete snapshot.");
         Assert.IsFalse(statuses[1].IsRunning);
         Assert.IsEmpty(remaining);
-        Assert.Contains(e => e.Level == LogLevel.Warning && e.Exception is TimeoutException, _logger.Entries);
+        Assert.Contains(e => e.Level == LogLevel.Warning && e.Message.Contains(nameof(TimeoutException), StringComparison.Ordinal), _logger.Entries);
     }
 
     [TestMethod]
@@ -87,7 +87,7 @@ public sealed class ClockEventsReceiverTests
         var (statuses, _) = await ReceiveAsync(client, expectedCount: 1);
 
         Assert.AreEqual("06:01", statuses[0].Time);
-        Assert.Contains(e => e.Level == LogLevel.Warning && e.Exception is System.Text.Json.JsonException, _logger.Entries);
+        Assert.Contains(e => e.Level == LogLevel.Warning && e.Message.Contains(nameof(System.Text.Json.JsonException), StringComparison.Ordinal), _logger.Entries);
     }
 
     [TestMethod]
@@ -105,7 +105,7 @@ public sealed class ClockEventsReceiverTests
 
     private async Task<(IReadOnlyList<ClockStatus> Statuses, IReadOnlyList<ClockStatus> Remaining)> ReceiveAsync(TestClockEventsClient client, int expectedCount)
     {
-        var receiver = new ClockEventsReceiver(client, ClockName, ClientVersion, TimeSpan.Zero, _logger);
+        var receiver = new ClockEventsReceiver(client, ClockName, ClientVersion, TimeSpan.Zero, TimeProvider.System, _logger);
         var channel = Channel.CreateUnbounded<ClockStatus>();
         using var stopping = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationToken);
         var receiving = receiver.ReceiveAsync(channel.Writer, stopping.Token);

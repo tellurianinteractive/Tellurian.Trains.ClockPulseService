@@ -3,10 +3,6 @@ using Tellurian.Trains.MeetingApp.Contracts.Events;
 
 namespace Tellurian.Trains.ClockPulseApp.Service.Tests;
 
-internal sealed record TestConnection(IReadOnlyList<ClockEvent> Events, Exception? Failure = null);
-
-internal sealed record TestConnectionRequest(string ClockName, string? UserName, string? ClientVersion);
-
 // Each call to ReadAsync plays the next connection: its events, then its failure if any.
 // When all connections are played, ReadAsync waits until it is cancelled, like an idle live stream.
 internal sealed class TestClockEventsClient(params TestConnection[] connections) : IClockEventsClient

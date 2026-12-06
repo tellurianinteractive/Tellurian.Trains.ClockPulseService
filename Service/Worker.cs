@@ -1,17 +1,18 @@
-using System.Device.Gpio;
 using System.IO.Ports;
 using System.Net;
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
-using System.Runtime.InteropServices;
 using System.Threading.Channels;
+using Microsoft.Extensions.Options;
 using Tellurian.Trains.ClockPulseApp.Service.Extensions;
+using Tellurian.Trains.ClockPulseApp.Service.Settings;
 using Tellurian.Trains.ClockPulseApp.Service.Sinks;
 using Tellurian.Trains.MeetingApp.Contracts;
 using Tellurian.Trains.MeetingApp.Contracts.Events;
 
 namespace Tellurian.Trains.ClockPulseApp.Service;
 
-public sealed partial class Worker : BackgroundService
+internal sealed partial class Worker(string[] args, IOptions<PulseGeneratorSettings> options, TimeProvider timeProvider, ILogger logger) : BackgroundService
 {
     public const string ServiceName = "Clock Integration Service";
 
@@ -22,57 +23,31 @@ public sealed partial class Worker : BackgroundService
         SingleWriter = true
     };
 
-    private readonly ILogger _logger;
-    private readonly PulseGeneratorSettings _settings;
-    private readonly PulseGenerator _pulseGenerator;
-
-    public Worker(string[] args, IConfiguration configuration, IHostEnvironment environment, ILogger logger)
-    {
-        _logger = logger;
-        var settings = GetSettings(configuration);
-        ArgumentNullException.ThrowIfNull(settings);
-        _settings = settings;
-        var commands = args.AsCommandLineOptions(settings.AnalogueClockStartTime.AsTimeOnly());
-
-        if (commands.InvalidStartTime is not null)
-        {
-            LogInvalidStartTime(commands.InvalidStartTime, commands.RestartTime);
-        }
-        if (commands.ResetOnStart)
-        {
-            LogAnalogueStartTime(commands.RestartTime);
-        }
-
-        var sinks = new List<IPulseSink>()
-        {
-            new LoggingSink(_logger)
-        };
-        if (!settings.SerialPulseSink.Disabled && SerialPort.GetPortNames().Contains(settings.SerialPulseSink.PortName))
-        {
-            sinks.Add(new SerialPortSink(settings.SerialPulseSink.PortName, _logger));
-        }
-        if (!settings.UdpBroadcastSink.Disabled && IPAddress.TryParse(settings.UdpBroadcastSink.IPAddress, out var iPAddress))
-        {
-            sinks.Add(new UdpBroadcastSink(new IPEndPoint(iPAddress, settings.UdpBroadcastSink.PortNumber), logger));
-        }
-        if (!settings.RpiRelayBoardPulseSink.Disabled && RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
-        {
-            sinks.Add(new RpiRelayBoardSink(new GpioController(), Enum.Parse<ClockStoppedPinUse>(settings.RpiRelayBoardPulseSink.ClockStoppedPinUse), logger));
-        }
-        if (!settings.ZNServerSink.Disabled)
-        {
-            sinks.Add(new ZNServerSink(settings.ZNServerSink, logger));
-        }
-        _pulseGenerator = new PulseGenerator(settings, sinks, _logger, commands.ResetOnStart, commands.RestartTime);
-    }
+    private readonly string[] _args = args;
+    private readonly PulseGeneratorSettings _settings = options.Value;
+    private readonly TimeProvider _timeProvider = timeProvider;
+    private readonly ILogger _logger = logger;
 
     private static string? Version => Assembly.GetExecutingAssembly().GetName().Version?.ToString(3);
+
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        LogStopping(ServiceName);
+        await base.StopAsync(cancellationToken);
+        LogStopped(ServiceName);
+    }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         LogStarted(ServiceName, Version);
         LogSettings(_settings);
-        LogInstalledSinks(_pulseGenerator.InstalledSinksTypes);
+
+        var startOptions = _args.AsCommandLineOptions(_settings.AnalogueClockStartTime.AsTimeOnly());
+        if (startOptions.InvalidStartTime is not null) LogInvalidStartTime(startOptions.InvalidStartTime, startOptions.RestartTime);
+        if (startOptions.ResetOnStart) LogAnalogueStartTime(startOptions.RestartTime);
+
+        await using var pulseGenerator = new PulseGenerator(_settings, CreateSinks(), startOptions, PulseGenerator.AnalogueTimeFileName, _timeProvider, _logger);
+        LogInstalledSinks(pulseGenerator.InstalledSinksTypes);
 
         using var httpClient = new HttpClient { BaseAddress = new Uri(_settings.ClockServerHref) };
         var receiver = new ClockEventsReceiver(
@@ -80,6 +55,7 @@ public sealed partial class Worker : BackgroundService
             _settings.ClockName,
             Version,
             TimeSpan.FromSeconds(_settings.ReconnectDelaySeconds),
+            _timeProvider,
             _logger);
 
         var statuses = Channel.CreateBounded<ClockStatus>(LatestStatusOnly);
@@ -88,7 +64,7 @@ public sealed partial class Worker : BackgroundService
         {
             await foreach (var status in statuses.Reader.ReadAllAsync(stoppingToken))
             {
-                await _pulseGenerator.Update(status);
+                await UpdateAsync(pulseGenerator, status, stoppingToken);
             }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -97,17 +73,48 @@ public sealed partial class Worker : BackgroundService
         await receiving;
     }
 
-    public override async Task StopAsync(CancellationToken cancellationToken)
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "A failing status update is logged and the next status is processed; the service must keep running.")]
+    private async Task UpdateAsync(PulseGenerator pulseGenerator, ClockStatus status, CancellationToken cancellationToken)
     {
-        LogStopping(ServiceName);
-        await base.StopAsync(cancellationToken);
-        await _pulseGenerator.DisposeAsync();
-        LogStopped(ServiceName);
+        try
+        {
+            await pulseGenerator.UpdateAsync(status, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            LogUpdateFailed(_settings.ClockName, status.Time, ex);
+        }
     }
 
-    private static PulseGeneratorSettings? GetSettings(IConfiguration configuration) =>
-        configuration.GetSection(nameof(PulseGeneratorSettings))
-             .Get<PulseGeneratorSettings>();
+    private List<IPulseSink> CreateSinks()
+    {
+        List<IPulseSink> sinks = [new LoggingSink(_logger)];
+        var serial = _settings.SerialPulseSink;
+        if (!serial.Disabled && SerialPort.GetPortNames().Contains(serial.PortName))
+        {
+            sinks.Add(new SerialPortSink(serial.PortName, serial.DtrOnly, _logger));
+        }
+        var udp = _settings.UdpBroadcastSink;
+        if (!udp.Disabled && IPAddress.TryParse(udp.IPAddress, out var address))
+        {
+            sinks.Add(new UdpBroadcastSink(new IPEndPoint(address, udp.PortNumber), _logger));
+        }
+        if (!_settings.RpiRelayBoardPulseSink.Disabled && OperatingSystem.IsLinux())
+        {
+            sinks.Add(new RpiRelayBoardSink(_settings.RpiRelayBoardPulseSink.ClockStoppedPinUse, _timeProvider, _logger));
+        }
+        if (!_settings.ZNServerSink.Disabled)
+        {
+            sinks.Add(new ZNServerSink(_settings.ZNServerSink, _timeProvider, _logger));
+        }
+        return sinks;
+    }
+    [LoggerMessage(Level = LogLevel.Error, Message = "Clock {ClockName} status at {Time} could not be processed.")]
+    private partial void LogUpdateFailed(string clockName, string? time, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Start time {InvalidTime} is not a valid HH:mm time; using {Time}.")]
     private partial void LogInvalidStartTime(string invalidTime, TimeOnly time);

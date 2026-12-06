@@ -1,6 +1,6 @@
 <Project>
 	<PropertyGroup>
-		<TargetFramework>net11.0</TargetFramework>
+		<AppTargetFramework>net11.0</AppTargetFramework>
 
 		<Version>2.0.1</Version>
 		<Company>Tellurian Interactive AB</Company>
@@ -12,6 +12,10 @@
 	<PropertyGroup>
 		<Nullable>enable</Nullable>
 		<ImplicitUsings>enable</ImplicitUsings>
+		<LangVersion>latest</LangVersion>
+		<AnalysisLevel>latest-all</AnalysisLevel>
+		<EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
 		<TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+		<MSTestAnalysisMode>All</MSTestAnalysisMode>
 	</PropertyGroup>
 </Project>
