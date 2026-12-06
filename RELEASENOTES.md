@@ -1,4 +1,11 @@
 # Release Notes
+## Release 4.1.0
+Released 2026-12-06
+- **Reconnecting backs off.** When the connection to the Fastclock server is lost, the service connects again after 5 seconds, and waits longer after each failure, up to 2 minutes. A connection that worked starts the waits over. This uses the reconnect logic of the Fastclock 4.1 client package.
+  - `ReconnectDelaySeconds` is no longer used. An `appsettings.json` that still has it works unchanged.
+- **Fixed: updating with `deploy.sh` replaced your `appsettings.json`** with the default one, so the clock name and sink settings were lost. An update now keeps it, and puts the new defaults beside it as `appsettings.json.new`. A running service is stopped while the files are replaced and started again, and `-i` now starts the service, as documented.
+- **A failing sink no longer floods the log.** Its first failure is logged as an error, and nothing more until the same call works again, which is logged once.
+- **Fixed: ZNServerSink could miss a time change** that came while it was sending, and show the previous minute until the next change.
 ## Release 4.0.0
 Released 2026-12-06
 > The major version now follows the Fastclock release: Clock Integration Service 4.0 works with Fastclock 4.0 and later.
