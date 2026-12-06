@@ -13,7 +13,7 @@ jobs:
       tag: ${{ steps.get-version.outputs.tag }}
       should-release: ${{ steps.check-tag.outputs.should-release }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -38,10 +38,10 @@ jobs:
     if: needs.check-version.outputs.should-release == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v5
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '11.0.x'
 
@@ -55,10 +55,10 @@ jobs:
       matrix:
         rid: [linux-arm, linux-arm64, win-x64, win-arm64]
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v5
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '11.0.x'
 
@@ -78,7 +78,7 @@ jobs:
           zip -r ../../clockpulseservice-${{ matrix.rid }}.zip .
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: clockpulseservice-${{ matrix.rid }}
           path: clockpulseservice-${{ matrix.rid }}.zip
@@ -89,10 +89,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Download all artifacts
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v8
         with:
           path: artifacts
           merge-multiple: true
