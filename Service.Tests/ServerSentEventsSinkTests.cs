@@ -71,6 +71,19 @@ internal sealed class ServerSentEventsSinkTests(TestContext testContext) : IDisp
     }
 
     [TestMethod]
+    public async Task SendFailureIsLoggedOnceUntilSendingWorksAgain()
+    {
+        var logger = new RecordingLogger();
+        using var target = new ServerSentEventsSink(new IPEndPoint(IPAddress.IPv6Loopback, 9), logger);
+
+        await target.TimeChangedAsync(Time("06:01"));
+        await target.TimeChangedAsync(Time("06:02"));
+        await ((IControlSink)target).HeartbeatAsync(Heartbeat());
+
+        Assert.ContainsSingle(logger.Entries.Where(e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning && e.Exception is SocketException));
+    }
+
+    [TestMethod]
     public async Task IgnoresPulses()
     {
         await Target.PositiveVoltageAsync();
