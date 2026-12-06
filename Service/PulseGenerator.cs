@@ -1,4 +1,5 @@
-﻿using System.Diagnostics.CodeAnalysis;
+﻿using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using System.Threading.Channels;
 using Tellurian.Trains.ClockPulseApp.Service.Extensions;
 using Tellurian.Trains.ClockPulseApp.Service.Settings;
@@ -29,6 +30,7 @@ internal sealed partial class PulseGenerator(
     private readonly TimeProvider _timeProvider = timeProvider;
     private readonly ILogger _logger = logger;
     private readonly SemaphoreSlim _sinkLock = new(1, 1);
+    private readonly ConcurrentDictionary<(string Sink, string Operation), bool> _failingSinkOperations = new();
     private readonly Channel<TimeOnly> _gameTimes = Channel.CreateBounded<TimeOnly>(new BoundedChannelOptions(1)
     {
         FullMode = BoundedChannelFullMode.DropOldest,
@@ -202,7 +204,8 @@ internal sealed partial class PulseGenerator(
     }
 
     // Calls the sinks one notification at a time: event handling and the analogue clock loop run concurrently,
-    // and a sink must not get overlapping calls.
+    // and a sink must not get overlapping calls. A failure is logged the first time only, until the same call works
+    // again: a broken sink would otherwise log at every pulse.
     [SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "One failing sink must not affect the others; every failure is logged.")]
     private async Task NotifyAsync<TSink>(Func<TSink, Task> action, string operation) where TSink : class
     {
@@ -218,19 +221,24 @@ internal sealed partial class PulseGenerator(
 
         async Task NotifyOneAsync(TSink sink)
         {
+            var key = (Sink: sink.GetType().Name, Operation: operation);
             try
             {
                 await action(sink);
+                if (_failingSinkOperations.TryRemove(key, out _)) LogSinkRecovered(key.Sink, operation);
             }
             catch (Exception ex)
             {
-                LogSinkFailed(sink.GetType().Name, operation, ex);
+                if (_failingSinkOperations.TryAdd(key, true)) LogSinkFailed(key.Sink, operation, ex);
             }
         }
     }
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "Sink {Sink} faulted at {Operation}.")]
+    [LoggerMessage(Level = LogLevel.Error, Message = "Sink {Sink} faulted at {Operation}; further failures of this call are not logged until it works again.")]
     private partial void LogSinkFailed(string sink, string operation, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Sink {Sink} works again at {Operation}.")]
+    private partial void LogSinkRecovered(string sink, string operation);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Analogue time starting at {Time:HH:mm}.")]
     private partial void LogAnalogueTimeStart(TimeOnly time);

@@ -125,6 +125,25 @@ internal sealed class PulseGeneratorTests(TestContext testContext) : IDisposable
     }
 
     [TestMethod]
+    public async Task RepeatedSinkFailureIsLoggedOnceUntilItWorksAgain()
+    {
+        var sink = new SwitchableFailingSink();
+        var target = CreateTarget(sink);
+        await target.InitializeAsync(testContext.CancellationToken);
+
+        await target.HandleAsync(Heartbeat());
+        await target.HandleAsync(Heartbeat());
+        await target.HandleAsync(Heartbeat());
+        sink.IsFailing = false;
+        await target.HandleAsync(Heartbeat());
+        sink.IsFailing = true;
+        await target.HandleAsync(Heartbeat());
+
+        Assert.HasCount(2, _logger.Entries.Where(e => e.Level == LogLevel.Error));
+        Assert.ContainsSingle(_logger.Entries.Where(e => e.Level == LogLevel.Information && e.Message.Contains("works again", StringComparison.Ordinal)));
+    }
+
+    [TestMethod]
     public async Task InvalidGameTimeIsIgnoredAndLogged()
     {
         var sink = new MonitoringPulseSink();
