@@ -2,12 +2,14 @@ using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using Tellurian.Trains.ClockPulseApp.Service.Extensions;
 using Tellurian.Trains.ClockPulseApp.Service.Settings;
+using Tellurian.Trains.MeetingApp.Contracts.Events;
 
 namespace Tellurian.Trains.ClockPulseApp.Service.Sinks;
 
-// Pulses are for analogue clocks and are ignored: the ZN server gets the Fastclock time through TimeChangedAsync.
-internal sealed partial class ZNServerSink : IPulseSink, IControlSink, IStatusSink, ITimeSink, IAsyncDisposable
+// Sends game time only: real time and pulses for the analogue clocks are ignored.
+internal sealed partial class ZNServerSink : IPulseSink, IControlSink, ITimeSink, IAsyncDisposable
 {
     private const string DiscoveryRequest = "ZNSERVER?";
     private const string DiscoveryResponsePrefix = "ZNSERVERPORT:";
@@ -65,9 +67,15 @@ internal sealed partial class ZNServerSink : IPulseSink, IControlSink, IStatusSi
     }
 
     // Never waits for a discovery in progress, which can take seconds: it sends the latest time when it finds the server.
-    public async Task TimeChangedAsync(TimeOnly time)
+    public async Task TimeChangedAsync(ClockTimeEvent time)
     {
-        LastTime = time;
+        if (time.Kind != TimeKind.Game) return;
+        if (!time.Time.Time.TryAsTimeOnly(out var gameTime))
+        {
+            LogInvalidTime(time.Time.Time);
+            return;
+        }
+        LastTime = gameTime;
         if (!await _lock.WaitAsync(0)) return;
         try
         {
@@ -81,10 +89,6 @@ internal sealed partial class ZNServerSink : IPulseSink, IControlSink, IStatusSi
             _lock.Release();
         }
     }
-
-    public Task ClockIsStartedAsync() => Task.CompletedTask;
-    public Task ClockIsStoppedAsync() => Task.CompletedTask;
-    public Task SessionIsCompletedAsync() => Task.CompletedTask;
 
     public async ValueTask DisposeAsync()
     {
@@ -242,6 +246,9 @@ internal sealed partial class ZNServerSink : IPulseSink, IControlSink, IStatusSi
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Sending to ZNServer {EndPoint} failed; it will be discovered again.")]
     private partial void LogSendFailed(IPEndPoint endPoint, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Game time {Time} is not a valid HH:mm time; not sent to ZNServer.")]
+    private partial void LogInvalidTime(string time);
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "ZNServer message sent: {Message}")]
     private partial void LogSent(string message);

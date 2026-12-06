@@ -48,9 +48,19 @@ internal sealed class ZNServerSinkTests(TestContext testContext) : IDisposable
     {
         await using var target = await CreateConnectedTargetAsync();
 
-        await target.TimeChangedAsync(new TimeOnly(18, 5));
+        await target.TimeChangedAsync(TestEvents.Time("18:05"));
 
         Assert.AreEqual("UHR:18:05", Text(await ReceiveAsync(_serverSocket)));
+    }
+
+    [TestMethod]
+    public async Task IgnoresRealTime()
+    {
+        await using var target = await CreateConnectedTargetAsync();
+
+        await target.TimeChangedAsync(TestEvents.RealTime("10:15"));
+
+        Assert.IsNull(await TryReceiveAsync(_serverSocket, SilenceTimeout));
     }
 
     [TestMethod]
@@ -131,7 +141,7 @@ internal sealed class ZNServerSinkTests(TestContext testContext) : IDisposable
 
         var initializing = target.InitializeAsync(new TimeOnly(6, 0));
         var request = await ReceiveAsync(_discoverySocket);
-        var timeChange = target.TimeChangedAsync(new TimeOnly(18, 5));
+        var timeChange = target.TimeChangedAsync(TestEvents.Time("18:05"));
 
         Assert.IsTrue(timeChange.IsCompleted, "A time change must not wait for a discovery in progress.");
         await timeChange;

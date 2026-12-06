@@ -1,3 +1,5 @@
+using Tellurian.Trains.MeetingApp.Contracts.Events;
+
 namespace Tellurian.Trains.ClockPulseApp.Service.Tests;
 
 internal sealed class FailingPulseSink : IPulseSink, IControlSink, IStatusSink, ITimeSink, IAnalogueClockStatus
@@ -7,10 +9,12 @@ internal sealed class FailingPulseSink : IPulseSink, IControlSink, IStatusSink, 
     public Task ZeroVoltageAsync() => throw new InvalidOperationException(nameof(ZeroVoltageAsync));
     public Task InitializeAsync(TimeOnly analogueStartTime) => throw new InvalidOperationException(nameof(InitializeAsync));
     public Task CleanupAsync() => throw new InvalidOperationException(nameof(CleanupAsync));
-    public Task ClockIsStartedAsync() => throw new InvalidOperationException(nameof(ClockIsStartedAsync));
-    public Task ClockIsStoppedAsync() => throw new InvalidOperationException(nameof(ClockIsStoppedAsync));
-    public Task SessionIsCompletedAsync() => throw new InvalidOperationException(nameof(SessionIsCompletedAsync));
-    public Task TimeChangedAsync(TimeOnly time) => throw new InvalidOperationException(nameof(TimeChangedAsync));
+    public Task ConnectedAsync(ClockConnectedEvent connected) => throw new InvalidOperationException(nameof(ConnectedAsync));
+    public Task HeartbeatAsync(ClockHeartbeatEvent heartbeat) => throw new InvalidOperationException(nameof(HeartbeatAsync));
+    public Task StateChangedAsync(ClockStateEvent state) => throw new InvalidOperationException(nameof(StateChangedAsync));
+    public Task ConfigurationChangedAsync(ClockConfigurationEvent configuration) => throw new InvalidOperationException(nameof(ConfigurationChangedAsync));
+    public Task MessageChangedAsync(ClockMessageEvent message) => throw new InvalidOperationException(nameof(MessageChangedAsync));
+    public Task TimeChangedAsync(ClockTimeEvent time) => throw new InvalidOperationException(nameof(TimeChangedAsync));
     public Task AnalogueClocksAreFastForwardingAsync() => throw new InvalidOperationException(nameof(AnalogueClocksAreFastForwardingAsync));
     public Task AnalogueClocksStoppedFastForwardingAsync() => throw new InvalidOperationException(nameof(AnalogueClocksStoppedFastForwardingAsync));
 }

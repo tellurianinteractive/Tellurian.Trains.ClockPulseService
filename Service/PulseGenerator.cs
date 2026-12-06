@@ -1,12 +1,15 @@
 ﻿using System.Diagnostics.CodeAnalysis;
+using System.Threading.Channels;
 using Tellurian.Trains.ClockPulseApp.Service.Extensions;
 using Tellurian.Trains.ClockPulseApp.Service.Settings;
-using Tellurian.Trains.MeetingApp.Contracts;
+using Tellurian.Trains.MeetingApp.Contracts.Events;
 
 namespace Tellurian.Trains.ClockPulseApp.Service;
 
-// Turns Fastclock statuses into pulses and notifications to the sinks:
-// one pulse when the clock is one minute ahead of the analogue clocks, fast-forward when further ahead.
+// Passes the clock's events to the sinks, each change once, and drives the analogue clocks.
+// The analogue clocks follow game time only, also while the clock is stopped: one pulse when game time is
+// one minute ahead of them, fast-forward when further ahead. They run on their own loop, so a fast-forward
+// never delays events to the other sinks.
 internal sealed partial class PulseGenerator(
     PulseGeneratorSettings settings,
     IReadOnlyList<IPulseSink> sinks,
@@ -25,12 +28,20 @@ internal sealed partial class PulseGenerator(
     private readonly string _analogueTimeFilePath = analogueTimeFilePath;
     private readonly TimeProvider _timeProvider = timeProvider;
     private readonly ILogger _logger = logger;
-    private bool _isInitialized;
+    private readonly SemaphoreSlim _sinkLock = new(1, 1);
+    private readonly Channel<TimeOnly> _gameTimes = Channel.CreateBounded<TimeOnly>(new BoundedChannelOptions(1)
+    {
+        FullMode = BoundedChannelFullMode.DropOldest,
+        SingleReader = true,
+        SingleWriter = true,
+    });
     private bool _canWriteFiles = true;
-    private ClockStatus? _previous;
-    private TimeOnly? _lastFastclockTime;
+    private ClockConfigurationEvent? _configuration;
+    private ClockStateEvent? _state;
+    private ClockMessageEvent? _message;
+    private ClockTimeEvent? _time;
 
-    public TimeOnly ServerTime { get; private set; }
+    public TimeOnly LatestGameTime { get; private set; }
     public TimeOnly AnalogueTime { get; private set; }
     public IEnumerable<string> InstalledSinksTypes => _sinks.Select(s => s.GetType().Name);
 
@@ -39,30 +50,60 @@ internal sealed partial class PulseGenerator(
     private TimeSpan ZeroDuration => TimeSpan.FromMilliseconds(
         Math.Max(MinimumMillisecondsAfterSetZero, _settings.FastForwardIntervalMilliseconds - _settings.PulseDurationMilliseconds));
 
-    public async Task UpdateAsync(ClockStatus status, CancellationToken cancellationToken = default)
+    public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
-        if (!_isInitialized) await InitializeAsync(cancellationToken);
-        await HandleClockStartAndStopAsync(status, cancellationToken);
-        await HandleTimeChangedAsync(status);
-        if (AnalogueClockShouldNotMove(status)) return;
+        if (_startOptions.ResetOnStart) await SaveAnalogueTimeAsync(_startOptions.RestartTime, cancellationToken);
+        AnalogueTime = await ReadAnalogueTimeAsync(cancellationToken);
+        await NotifyAsync<IControlSink>(sink => sink.InitializeAsync(AnalogueTime), "initialization");
+        LogAnalogueTimeStart(AnalogueTime);
+    }
 
-        if (!status.Time.TryAsTimeOnly(out var serverTime, Use12Hour))
+    public async Task HandleAsync(ClockEvent clockEvent)
+    {
+        switch (clockEvent)
         {
-            LogInvalidServerTime(status.Time);
-            return;
-        }
-        ServerTime = serverTime;
-        if (AnalogueTime.IsInSyncWith(ServerTime, Use12Hour)) return;
-        if (AnalogueTime.IsOneMinuteAfter(ServerTime, Use12Hour))
-        {
-            LogServerTime(ServerTime);
-            AnalogueTime = await PulseOneMinuteAsync(AnalogueTime);
-        }
-        else
-        {
-            await FastForwardAsync(cancellationToken);
+            case ClockConnectedEvent connected:
+                await NotifyAsync<IControlSink>(sink => sink.ConnectedAsync(connected), "connected");
+                break;
+            case ClockHeartbeatEvent heartbeat:
+                await NotifyAsync<IControlSink>(sink => sink.HeartbeatAsync(heartbeat), "heartbeat");
+                break;
+            case ClockConfigurationEvent configuration when configuration != _configuration:
+                _configuration = configuration;
+                await NotifyAsync<IStatusSink>(sink => sink.ConfigurationChangedAsync(configuration), "configuration changed");
+                break;
+            case ClockStateEvent state when state != _state:
+                _state = state;
+                await NotifyAsync<IStatusSink>(sink => sink.StateChangedAsync(state), "state changed");
+                break;
+            case ClockMessageEvent message when message != _message:
+                _message = message;
+                await NotifyAsync<IStatusSink>(sink => sink.MessageChangedAsync(message), "message changed");
+                break;
+            case ClockTimeEvent time when time != _time:
+                _time = time;
+                await NotifyAsync<ITimeSink>(sink => sink.TimeChangedAsync(time), "time changed");
+                if (time.Kind == TimeKind.Game) MoveAnalogueClocksTo(time.Time.Time);
+                break;
         }
     }
+
+    public async Task RunAnalogueClocksAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            await foreach (var gameTime in _gameTimes.Reader.ReadAllAsync(cancellationToken))
+            {
+                await MoveAnalogueClocksAsync(gameTime, cancellationToken);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+    }
+
+    // Lets RunAnalogueClocksAsync finish the latest game time and then return.
+    public void CompleteAnalogueClocks() => _gameTimes.Writer.TryComplete();
 
     public async ValueTask DisposeAsync()
     {
@@ -70,48 +111,31 @@ internal sealed partial class PulseGenerator(
         await NotifyAsync<IControlSink>(sink => sink.CleanupAsync(), "clean up");
         await NotifyAsync<IDisposable>(sink => { sink.Dispose(); return Task.CompletedTask; }, "dispose");
         await NotifyAsync<IAsyncDisposable>(sink => sink.DisposeAsync().AsTask(), "dispose");
+        _sinkLock.Dispose();
         LogDisposed(nameof(PulseGenerator));
     }
 
     public override string ToString() => _settings.ToString();
 
-    private static bool AnalogueClockShouldNotMove(ClockStatus status) =>
-        status.IsUnavailable || status.IsRealtime || status.IsPaused || status.IsBreak || status.IsCompleted;
-
-    private async Task InitializeAsync(CancellationToken cancellationToken)
+    private void MoveAnalogueClocksTo(string time)
     {
-        if (_startOptions.ResetOnStart) await SaveAnalogueTimeAsync(_startOptions.RestartTime, cancellationToken);
-        AnalogueTime = await ReadAnalogueTimeAsync(cancellationToken);
-        await NotifyAsync<IControlSink>(sink => sink.InitializeAsync(AnalogueTime), "initialization");
-        LogAnalogueTimeStart(AnalogueTime);
-        _isInitialized = true;
+        if (time.TryAsTimeOnly(out var gameTime, Use12Hour)) _gameTimes.Writer.TryWrite(gameTime);
+        else LogInvalidGameTime(time);
     }
 
-    private async Task HandleClockStartAndStopAsync(ClockStatus status, CancellationToken cancellationToken)
+    private async Task MoveAnalogueClocksAsync(TimeOnly gameTime, CancellationToken cancellationToken)
     {
-        if (status.WasStopped(_previous))
+        LatestGameTime = gameTime;
+        if (AnalogueTime.IsInSyncWith(LatestGameTime, Use12Hour)) return;
+        if (AnalogueTime.IsOneMinuteAfter(LatestGameTime, Use12Hour))
         {
-            if (_previous?.IsCompleted == true) return;
-            await NotifyAsync<IStatusSink>(sink => sink.ClockIsStoppedAsync(), "clock stopped");
-            if (status.IsCompleted)
-            {
-                await Task.Delay(TimeSpan.FromSeconds(_settings.SessionEndedIndicationSeconds), _timeProvider, cancellationToken);
-                await NotifyAsync<IStatusSink>(sink => sink.SessionIsCompletedAsync(), "session completed");
-            }
+            LogGameTime(LatestGameTime);
+            AnalogueTime = await PulseOneMinuteAsync(AnalogueTime);
         }
-        else if (status.WasStarted(_previous))
+        else
         {
-            await NotifyAsync<IStatusSink>(sink => sink.ClockIsStartedAsync(), "clock started");
+            await FastForwardAsync(cancellationToken);
         }
-        _previous = status;
-    }
-
-    private async Task HandleTimeChangedAsync(ClockStatus status)
-    {
-        if (status.IsUnavailable || !status.Time.TryAsTimeOnly(out var fastclockTime)) return;
-        if (fastclockTime == _lastFastclockTime) return;
-        _lastFastclockTime = fastclockTime;
-        await NotifyAsync<ITimeSink>(sink => sink.TimeChangedAsync(fastclockTime), "time changed");
     }
 
     private async Task<TimeOnly> ReadAnalogueTimeAsync(CancellationToken cancellationToken)
@@ -131,12 +155,15 @@ internal sealed partial class PulseGenerator(
         return _startOptions.RestartTime;
     }
 
+    // Takes newer game times while fast-forwarding, so the analogue clocks end at the latest one.
     private async Task FastForwardAsync(CancellationToken cancellationToken)
     {
-        LogFastForwarding(ServerTime);
+        LogFastForwarding(LatestGameTime);
         await NotifyAsync<IAnalogueClockStatus>(sink => sink.AnalogueClocksAreFastForwardingAsync(), "fast-forward start");
-        while (!AnalogueTime.IsInSyncWith(ServerTime, Use12Hour) && !cancellationToken.IsCancellationRequested)
+        while (!cancellationToken.IsCancellationRequested)
         {
+            while (_gameTimes.Reader.TryRead(out var newer)) LatestGameTime = newer;
+            if (AnalogueTime.IsInSyncWith(LatestGameTime, Use12Hour)) break;
             AnalogueTime = await PulseOneMinuteAsync(AnalogueTime);
         }
         await NotifyAsync<IAnalogueClockStatus>(sink => sink.AnalogueClocksStoppedFastForwardingAsync(), "fast-forward stop");
@@ -174,10 +201,20 @@ internal sealed partial class PulseGenerator(
         }
     }
 
+    // Calls the sinks one notification at a time: event handling and the analogue clock loop run concurrently,
+    // and a sink must not get overlapping calls.
     [SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "One failing sink must not affect the others; every failure is logged.")]
     private async Task NotifyAsync<TSink>(Func<TSink, Task> action, string operation) where TSink : class
     {
-        await Task.WhenAll(_sinks.OfType<TSink>().Select(NotifyOneAsync));
+        await _sinkLock.WaitAsync();
+        try
+        {
+            await Task.WhenAll(_sinks.OfType<TSink>().Select(NotifyOneAsync));
+        }
+        finally
+        {
+            _sinkLock.Release();
+        }
 
         async Task NotifyOneAsync(TSink sink)
         {
@@ -204,14 +241,14 @@ internal sealed partial class PulseGenerator(
     [LoggerMessage(Level = LogLevel.Error, Message = "Cannot read analogue time from {File}.")]
     private partial void LogAnalogueTimeNotRead(string file, Exception exception);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Server time {Time} is not a valid HH:mm time; status ignored.")]
-    private partial void LogInvalidServerTime(string? time);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Game time {Time} is not a valid HH:mm time; ignored.")]
+    private partial void LogInvalidGameTime(string? time);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Cannot write analogue time to {File}.")]
     private partial void LogAnalogueTimeNotSaved(string file, Exception exception);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "\x1B[1m\x1B[33mServer time: {Time:HH:mm}\x1B[39m\x1B[22m")]
-    private partial void LogServerTime(TimeOnly time);
+    [LoggerMessage(Level = LogLevel.Information, Message = "\x1B[1m\x1B[33mGame time: {Time:HH:mm}\x1B[39m\x1B[22m")]
+    private partial void LogGameTime(TimeOnly time);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "\x1B[1m\x1B[33mStart fast forwarding to time: {Time:HH:mm}\x1B[39m\x1B[22m")]
     private partial void LogFastForwarding(TimeOnly time);

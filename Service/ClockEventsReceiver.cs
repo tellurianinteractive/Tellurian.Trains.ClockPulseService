@@ -1,11 +1,12 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Threading.Channels;
-using Tellurian.Trains.MeetingApp.Contracts;
 using Tellurian.Trains.MeetingApp.Contracts.Events;
 
 namespace Tellurian.Trains.ClockPulseApp.Service;
 
+// Reads the clock's event stream and writes every event to the channel, in the order the server sent them.
+// When the connection is lost it waits reconnectDelay and connects again; each connection starts with a full snapshot.
 internal sealed partial class ClockEventsReceiver(IClockEventsClient client, string clockName, string? clientVersion, TimeSpan reconnectDelay, TimeProvider timeProvider, ILogger logger)
 {
     public const string UserName = Worker.ServiceName;
@@ -17,13 +18,13 @@ internal sealed partial class ClockEventsReceiver(IClockEventsClient client, str
     private readonly TimeProvider _timeProvider = timeProvider;
     private readonly ILogger _logger = logger;
 
-    public async Task ReceiveAsync(ChannelWriter<ClockStatus> statuses, CancellationToken cancellationToken = default)
+    public async Task ReceiveAsync(ChannelWriter<ClockEvent> events, CancellationToken cancellationToken = default)
     {
         try
         {
             while (!cancellationToken.IsCancellationRequested)
             {
-                await ReceiveFromOneConnectionAsync(statuses, cancellationToken);
+                await ReceiveFromOneConnectionAsync(events, cancellationToken);
                 LogReconnecting(_clockName, _reconnectDelay.TotalSeconds);
                 await Task.Delay(_reconnectDelay, _timeProvider, cancellationToken);
             }
@@ -33,27 +34,20 @@ internal sealed partial class ClockEventsReceiver(IClockEventsClient client, str
         }
         finally
         {
-            statuses.TryComplete();
+            events.TryComplete();
         }
     }
 
     [SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "Any failure of a connection is logged and followed by a reconnect; the service must keep running.")]
-    private async Task ReceiveFromOneConnectionAsync(ChannelWriter<ClockStatus> statuses, CancellationToken cancellationToken)
+    private async Task ReceiveFromOneConnectionAsync(ChannelWriter<ClockEvent> events, CancellationToken cancellationToken)
     {
-        var builder = new ClockStatusBuilder();
         try
         {
             await foreach (var clockEvent in _client.ReadAsync(_clockName, UserName, _clientVersion, cancellationToken))
             {
-                if (clockEvent is ClockConnectedEvent connected)
-                {
-                    LogConnected(_clockName, connected.ServerVersion);
-                }
-                if (builder.Apply(clockEvent) && builder.Build() is { } status)
-                {
-                    LogStatusReceived(_clockName, status.Time);
-                    statuses.TryWrite(status);
-                }
+                if (clockEvent is ClockConnectedEvent connected) LogConnected(_clockName, connected.ServerVersion);
+                if (clockEvent is ClockTimeEvent time) LogTimeReceived(_clockName, time.Kind, time.Time.Time);
+                events.TryWrite(clockEvent);
             }
             LogStreamEnded(_clockName);
         }
@@ -74,8 +68,8 @@ internal sealed partial class ClockEventsReceiver(IClockEventsClient client, str
     [LoggerMessage(Level = LogLevel.Information, Message = "Connected to clock {ClockName} on server version {ServerVersion}.")]
     private partial void LogConnected(string clockName, string serverVersion);
 
-    [LoggerMessage(Level = LogLevel.Debug, Message = "Clock {ClockName} status received: time is {Time}.")]
-    private partial void LogStatusReceived(string clockName, string time);
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Clock {ClockName} {Kind} time received: {Time}.")]
+    private partial void LogTimeReceived(string clockName, TimeKind kind, string time);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Clock {ClockName} event stream was ended by the server.")]
     private partial void LogStreamEnded(string clockName);

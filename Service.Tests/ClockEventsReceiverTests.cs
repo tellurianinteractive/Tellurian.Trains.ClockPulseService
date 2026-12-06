@@ -1,51 +1,41 @@
 using Microsoft.Extensions.Logging;
 using System.Net;
 using System.Threading.Channels;
-using Tellurian.Trains.MeetingApp.Contracts;
 using Tellurian.Trains.MeetingApp.Contracts.Events;
-using Tellurian.Trains.MeetingApp.Contracts.Models;
+using static Tellurian.Trains.ClockPulseApp.Service.Tests.TestEvents;
 
 namespace Tellurian.Trains.ClockPulseApp.Service.Tests;
 
 [TestClass]
-internal sealed class ClockEventsReceiverTests
+internal sealed class ClockEventsReceiverTests(TestContext testContext)
 {
-    private const string ClockName = "Demo";
-    private const string ClientVersion = "2.1.0";
+    private const string ClientVersion = "4.0.0";
     private static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(10);
 
     private readonly RecordingLogger _logger = new();
 
-    public TestContext TestContext { get; set; } = null!;
-
     [TestMethod]
-    public async Task SendsStatusWhenSnapshotIsCompleteAndForEachChange()
+    public async Task PassesOnEveryEventInOrder()
     {
-        var client = new TestClockEventsClient(
-            new TestConnection([.. Snapshot(ClockState.Running, "06:01"), new ClockHeartbeatEvent(DateTimeOffset.UnixEpoch), Time("06:02")]));
+        ClockEvent[] events = [.. Snapshot(ClockState.Running, "06:01"), Heartbeat(), Time("06:02")];
+        var client = new TestClockEventsClient(new TestConnection(events));
 
-        var (statuses, remaining) = await ReceiveAsync(client, expectedCount: 2);
+        var (received, remaining) = await ReceiveAsync(client, events.Length);
 
-        Assert.AreEqual("06:01", statuses[0].Time);
-        Assert.IsTrue(statuses[0].IsRunning);
-        Assert.AreEqual("06:02", statuses[1].Time);
-        Assert.IsEmpty(remaining, "Neither partial snapshots nor heartbeats should give a status.");
+        Assert.AreSequenceEqual(events, received.ToArray());
+        Assert.IsEmpty(remaining);
     }
 
     [TestMethod]
-    public async Task ReconnectsWithNewSnapshotWhenConnectionIsLost()
+    public async Task ReconnectsWhenConnectionIsLost()
     {
         var client = new TestClockEventsClient(
             new TestConnection(Snapshot(ClockState.Running, "06:01"), new TimeoutException("Heartbeats missing.")),
             new TestConnection(Snapshot(ClockState.Stopped, "07:00")));
 
-        var (statuses, remaining) = await ReceiveAsync(client, expectedCount: 2);
+        var (received, _) = await ReceiveAsync(client, 10);
 
-        Assert.AreEqual("06:01", statuses[0].Time);
-        Assert.IsTrue(statuses[0].IsRunning);
-        Assert.AreEqual("07:00", statuses[1].Time, "The second connection must start with a new builder, so its first status is its complete snapshot.");
-        Assert.IsFalse(statuses[1].IsRunning);
-        Assert.IsEmpty(remaining);
+        Assert.AreEqual(Time("07:00"), received[^1]);
         Assert.Contains(e => e.Level == LogLevel.Warning && e.Message.Contains(nameof(TimeoutException), StringComparison.Ordinal), _logger.Entries);
     }
 
@@ -56,9 +46,9 @@ internal sealed class ClockEventsReceiverTests
             new TestConnection(Snapshot(ClockState.Running, "06:01")),
             new TestConnection(Snapshot(ClockState.Running, "06:05")));
 
-        var (statuses, _) = await ReceiveAsync(client, expectedCount: 2);
+        var (received, _) = await ReceiveAsync(client, 10);
 
-        Assert.AreEqual("06:05", statuses[1].Time);
+        Assert.AreEqual(Time("06:05"), received[^1]);
         Assert.Contains(e => e.Level == LogLevel.Warning && e.Message.Contains("ended", StringComparison.Ordinal), _logger.Entries);
     }
 
@@ -67,11 +57,11 @@ internal sealed class ClockEventsReceiverTests
     {
         var client = new TestClockEventsClient(
             new TestConnection([], new HttpRequestException("Not found", null, HttpStatusCode.NotFound)),
-            new TestConnection(Snapshot(ClockState.Running, "06:01")));
+            new TestConnection([Connected()]));
 
-        var (statuses, _) = await ReceiveAsync(client, expectedCount: 1);
+        var (received, _) = await ReceiveAsync(client, 1);
 
-        Assert.AreEqual("06:01", statuses[0].Time);
+        Assert.AreEqual(Connected(), received[0]);
         var error = _logger.Entries.Single(e => e.Level == LogLevel.Error);
         Assert.Contains(ClockName, error.Message);
         Assert.IsInstanceOfType<HttpRequestException>(error.Exception);
@@ -81,21 +71,21 @@ internal sealed class ClockEventsReceiverTests
     public async Task LogsWarningAndKeepsTryingWhenServerSendsInvalidData()
     {
         var client = new TestClockEventsClient(
-            new TestConnection([new ClockConnectedEvent(ClockName, "4.0.1", "127.0.0.1", 10)], new System.Text.Json.JsonException("Invalid event.")),
-            new TestConnection(Snapshot(ClockState.Running, "06:01")));
+            new TestConnection([Connected()], new System.Text.Json.JsonException("Invalid event.")),
+            new TestConnection([Connected("4.0.2")]));
 
-        var (statuses, _) = await ReceiveAsync(client, expectedCount: 1);
+        var (received, _) = await ReceiveAsync(client, 2);
 
-        Assert.AreEqual("06:01", statuses[0].Time);
+        Assert.AreEqual(Connected("4.0.2"), received[1]);
         Assert.Contains(e => e.Level == LogLevel.Warning && e.Message.Contains(nameof(System.Text.Json.JsonException), StringComparison.Ordinal), _logger.Entries);
     }
 
     [TestMethod]
     public async Task IdentifiesItselfToServer()
     {
-        var client = new TestClockEventsClient(new TestConnection(Snapshot(ClockState.Running, "06:01")));
+        var client = new TestClockEventsClient(new TestConnection([Connected()]));
 
-        await ReceiveAsync(client, expectedCount: 1);
+        await ReceiveAsync(client, 1);
 
         var request = client.Requests[0];
         Assert.AreEqual(ClockName, request.ClockName);
@@ -103,42 +93,29 @@ internal sealed class ClockEventsReceiverTests
         Assert.AreEqual(ClientVersion, request.ClientVersion);
     }
 
-    private async Task<(IReadOnlyList<ClockStatus> Statuses, IReadOnlyList<ClockStatus> Remaining)> ReceiveAsync(TestClockEventsClient client, int expectedCount)
+    private async Task<(IReadOnlyList<ClockEvent> Received, IReadOnlyList<ClockEvent> Remaining)> ReceiveAsync(TestClockEventsClient client, int expectedCount)
     {
         var receiver = new ClockEventsReceiver(client, ClockName, ClientVersion, TimeSpan.Zero, TimeProvider.System, _logger);
-        var channel = Channel.CreateUnbounded<ClockStatus>();
-        using var stopping = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationToken);
+        var channel = Channel.CreateUnbounded<ClockEvent>();
+        using var stopping = CancellationTokenSource.CreateLinkedTokenSource(testContext.CancellationToken);
         var receiving = receiver.ReceiveAsync(channel.Writer, stopping.Token);
 
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationToken);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(testContext.CancellationToken);
         timeout.CancelAfter(TestTimeout);
-        List<ClockStatus> statuses = [];
-        while (statuses.Count < expectedCount)
+        List<ClockEvent> received = [];
+        while (received.Count < expectedCount)
         {
-            statuses.Add(await channel.Reader.ReadAsync(timeout.Token));
+            received.Add(await channel.Reader.ReadAsync(timeout.Token));
         }
 
         await stopping.CancelAsync();
         await receiving;
         Assert.IsTrue(channel.Reader.Completion.IsCompleted, "Stopping must complete the channel, so the reader ends.");
-        List<ClockStatus> remaining = [];
-        await foreach (var status in channel.Reader.ReadAllAsync(timeout.Token))
+        List<ClockEvent> remaining = [];
+        await foreach (var clockEvent in channel.Reader.ReadAllAsync(timeout.Token))
         {
-            remaining.Add(status);
+            remaining.Add(clockEvent);
         }
-        return (statuses, remaining);
+        return (received, remaining);
     }
-
-    private static ClockEvent[] Snapshot(ClockState state, string time) =>
-    [
-        new ClockConnectedEvent(ClockName, "4.0.1", "127.0.0.1", 10),
-        new ClockConfigurationEvent(false, 5, GameTime("06:00"), GameTime("18:00"), null!, null!, null, false),
-        new ClockStateEvent(state, null, null, null, null, null!),
-        new ClockMessageEvent(string.Empty),
-        Time(time),
-    ];
-
-    private static ClockTimeEvent Time(string time) => new(TimeKind.Game, GameTime(time));
-
-    private static GameTime GameTime(string time) => new(1, Weekday.Monday, time);
 }

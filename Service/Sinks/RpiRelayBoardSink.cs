@@ -1,9 +1,10 @@
 using System.Device.Gpio;
 using System.Diagnostics.CodeAnalysis;
+using Tellurian.Trains.MeetingApp.Contracts.Events;
 
 namespace Tellurian.Trains.ClockPulseApp.Service.Sinks;
 
-internal sealed partial class RpiRelayBoardSink(IGpioController controller, ClockStoppedPinUse clockStoppedPinUse, TimeProvider timeProvider, ILogger logger)
+internal sealed partial class RpiRelayBoardSink(IGpioController controller, ClockStoppedPinUse clockStoppedPinUse, TimeSpan sessionEndedIndication, TimeProvider timeProvider, ILogger logger)
     : IPulseSink, IStatusSink, IControlSink, IDisposable
 {
     public const int ClockStoppedPin = 26;
@@ -16,15 +17,17 @@ internal sealed partial class RpiRelayBoardSink(IGpioController controller, Cloc
 
     private readonly IGpioController _controller = controller;
     private readonly ClockStoppedPinUse _clockStoppedPinUse = clockStoppedPinUse;
+    private readonly TimeSpan _sessionEndedIndication = sessionEndedIndication;
     private readonly TimeProvider _timeProvider = timeProvider;
+    private readonly ClockIndicationTracker _indications = new();
     private readonly ILogger _logger = logger;
     private bool _shouldLogPinsNotOpen = true;
     private bool _isDisposed;
     private Polarity _lastKnownPolarity;
 
     [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "The sink owns the adapter and disposes it in Dispose.")]
-    public RpiRelayBoardSink(ClockStoppedPinUse clockStoppedPinUse, TimeProvider timeProvider, ILogger logger)
-        : this(new GpioControllerAdapter(), clockStoppedPinUse, timeProvider, logger)
+    public RpiRelayBoardSink(ClockStoppedPinUse clockStoppedPinUse, TimeSpan sessionEndedIndication, TimeProvider timeProvider, ILogger logger)
+        : this(new GpioControllerAdapter(), clockStoppedPinUse, sessionEndedIndication, timeProvider, logger)
     {
     }
 
@@ -97,11 +100,37 @@ internal sealed partial class RpiRelayBoardSink(IGpioController controller, Cloc
         LogStopped(nameof(RpiRelayBoardSink));
     }
 
-    public Task ClockIsStartedAsync() => SignalClockStateAsync(PinValue.High, ClockStartedAlarmDuration);
+    public Task StateChangedAsync(ClockStateEvent state) => IndicateAsync(_indications.Apply(state));
 
-    public Task ClockIsStoppedAsync() => SignalClockStateAsync(PinValue.Low, ClockStoppedAlarmDuration);
+    public Task ConfigurationChangedAsync(ClockConfigurationEvent configuration) => IndicateAsync(_indications.Apply(configuration));
 
-    public Task SessionIsCompletedAsync()
+    public void Dispose()
+    {
+        _isDisposed = true;
+        _controller.Dispose();
+    }
+
+    private async Task IndicateAsync(ClockIndication indication)
+    {
+        switch (indication)
+        {
+            case ClockIndication.Started:
+                await SignalClockStateAsync(PinValue.High, ClockStartedAlarmDuration);
+                break;
+            case ClockIndication.Stopped:
+                await SignalClockStateAsync(PinValue.Low, ClockStoppedAlarmDuration);
+                break;
+            case ClockIndication.Completed:
+                await SignalClockStateAsync(PinValue.Low, ClockStoppedAlarmDuration);
+                await Task.Delay(_sessionEndedIndication, _timeProvider);
+                SignalSessionCompleted();
+                break;
+            case ClockIndication.None:
+                break;
+        }
+    }
+
+    private void SignalSessionCompleted()
     {
         if (ArePinsOpen)
         {
@@ -111,13 +140,6 @@ internal sealed partial class RpiRelayBoardSink(IGpioController controller, Cloc
         {
             LogPinsNotOpenOnce();
         }
-        return Task.CompletedTask;
-    }
-
-    public void Dispose()
-    {
-        _isDisposed = true;
-        _controller.Dispose();
     }
 
     private async Task SignalClockStateAsync(PinValue redGreenValue, TimeSpan alarmDuration)

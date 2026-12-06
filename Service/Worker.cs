@@ -16,9 +16,8 @@ internal sealed partial class Worker(string[] args, IOptions<PulseGeneratorSetti
 {
     public const string ServiceName = "Clock Integration Service";
 
-    private static readonly BoundedChannelOptions LatestStatusOnly = new(1)
+    private static readonly UnboundedChannelOptions SingleReaderAndWriter = new()
     {
-        FullMode = BoundedChannelFullMode.DropOldest,
         SingleReader = true,
         SingleWriter = true
     };
@@ -27,6 +26,8 @@ internal sealed partial class Worker(string[] args, IOptions<PulseGeneratorSetti
     private readonly PulseGeneratorSettings _settings = options.Value;
     private readonly TimeProvider _timeProvider = timeProvider;
     private readonly ILogger _logger = logger;
+
+    private TimeSpan SessionEndedIndication => TimeSpan.FromSeconds(_settings.SessionEndedIndicationSeconds);
 
     private static string? Version => Assembly.GetExecutingAssembly().GetName().Version?.ToString(3);
 
@@ -48,6 +49,8 @@ internal sealed partial class Worker(string[] args, IOptions<PulseGeneratorSetti
 
         await using var pulseGenerator = new PulseGenerator(_settings, CreateSinks(), startOptions, PulseGenerator.AnalogueTimeFileName, _timeProvider, _logger);
         LogInstalledSinks(pulseGenerator.InstalledSinksTypes);
+        await pulseGenerator.InitializeAsync(stoppingToken);
+        var analogueClocks = pulseGenerator.RunAnalogueClocksAsync(stoppingToken);
 
         using var httpClient = new HttpClient { BaseAddress = new Uri(_settings.ClockServerHref) };
         var receiver = new ClockEventsReceiver(
@@ -58,35 +61,33 @@ internal sealed partial class Worker(string[] args, IOptions<PulseGeneratorSetti
             _timeProvider,
             _logger);
 
-        var statuses = Channel.CreateBounded<ClockStatus>(LatestStatusOnly);
-        var receiving = receiver.ReceiveAsync(statuses.Writer, stoppingToken);
+        var events = Channel.CreateUnbounded<ClockEvent>(SingleReaderAndWriter);
+        var receiving = receiver.ReceiveAsync(events.Writer, stoppingToken);
         try
         {
-            await foreach (var status in statuses.Reader.ReadAllAsync(stoppingToken))
+            await foreach (var clockEvent in events.Reader.ReadAllAsync(stoppingToken))
             {
-                await UpdateAsync(pulseGenerator, status, stoppingToken);
+                await HandleAsync(pulseGenerator, clockEvent);
             }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
         }
         await receiving;
+        pulseGenerator.CompleteAnalogueClocks();
+        await analogueClocks;
     }
 
-    [SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "A failing status update is logged and the next status is processed; the service must keep running.")]
-    private async Task UpdateAsync(PulseGenerator pulseGenerator, ClockStatus status, CancellationToken cancellationToken)
+    [SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "A failing event is logged and the next event is handled; the service must keep running.")]
+    private async Task HandleAsync(PulseGenerator pulseGenerator, ClockEvent clockEvent)
     {
         try
         {
-            await pulseGenerator.UpdateAsync(status, cancellationToken);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
+            await pulseGenerator.HandleAsync(clockEvent);
         }
         catch (Exception ex)
         {
-            LogUpdateFailed(_settings.ClockName, status.Time, ex);
+            LogEventFailed(_settings.ClockName, ClockEventNames.Of(clockEvent), ex);
         }
     }
 
@@ -101,11 +102,11 @@ internal sealed partial class Worker(string[] args, IOptions<PulseGeneratorSetti
         var udp = _settings.UdpBroadcastSink;
         if (!udp.Disabled && IPAddress.TryParse(udp.IPAddress, out var address))
         {
-            sinks.Add(new UdpBroadcastSink(new IPEndPoint(address, udp.PortNumber), _logger));
+            sinks.Add(new UdpBroadcastSink(new IPEndPoint(address, udp.PortNumber), SessionEndedIndication, _timeProvider, _logger));
         }
         if (!_settings.RpiRelayBoardPulseSink.Disabled && OperatingSystem.IsLinux())
         {
-            sinks.Add(new RpiRelayBoardSink(_settings.RpiRelayBoardPulseSink.ClockStoppedPinUse, _timeProvider, _logger));
+            sinks.Add(new RpiRelayBoardSink(_settings.RpiRelayBoardPulseSink.ClockStoppedPinUse, SessionEndedIndication, _timeProvider, _logger));
         }
         if (!_settings.ZNServerSink.Disabled)
         {
@@ -113,8 +114,8 @@ internal sealed partial class Worker(string[] args, IOptions<PulseGeneratorSetti
         }
         return sinks;
     }
-    [LoggerMessage(Level = LogLevel.Error, Message = "Clock {ClockName} status at {Time} could not be processed.")]
-    private partial void LogUpdateFailed(string clockName, string? time, Exception exception);
+    [LoggerMessage(Level = LogLevel.Error, Message = "Clock {ClockName} event {EventName} could not be handled.")]
+    private partial void LogEventFailed(string clockName, string eventName, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Start time {InvalidTime} is not a valid HH:mm time; using {Time}.")]
     private partial void LogInvalidStartTime(string invalidTime, TimeOnly time);

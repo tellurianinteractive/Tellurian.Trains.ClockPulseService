@@ -1,6 +1,8 @@
+using Tellurian.Trains.MeetingApp.Contracts.Events;
+
 namespace Tellurian.Trains.ClockPulseApp.Service.Sinks;
 
-internal sealed partial class LoggingSink(ILogger logger) : IPulseSink, IStatusSink, IControlSink, IAnalogueClockStatus
+internal sealed partial class LoggingSink(ILogger logger) : IPulseSink, IStatusSink, IControlSink, ITimeSink, IAnalogueClockStatus
 {
     private readonly ILogger _logger = logger;
 
@@ -9,9 +11,12 @@ internal sealed partial class LoggingSink(ILogger logger) : IPulseSink, IStatusS
     public Task ZeroVoltageAsync() => Logged(LogZeroVoltage);
     public Task InitializeAsync(TimeOnly analogueStartTime) => Logged(() => LogInitialized(analogueStartTime));
     public Task CleanupAsync() => Logged(LogCleanedUp);
-    public Task ClockIsStartedAsync() => Logged(LogClockStarted);
-    public Task ClockIsStoppedAsync() => Logged(LogClockStopped);
-    public Task SessionIsCompletedAsync() => Logged(LogSessionCompleted);
+    public Task ConnectedAsync(ClockConnectedEvent connected) => Logged(() => LogConnected(connected.ClockName, connected.ServerVersion));
+    public Task HeartbeatAsync(ClockHeartbeatEvent heartbeat) => Logged(() => LogHeartbeat(heartbeat.ServerTime));
+    public Task StateChangedAsync(ClockStateEvent state) => Logged(() => LogState(state.State, state.StopReason, state.PauseReason));
+    public Task ConfigurationChangedAsync(ClockConfigurationEvent configuration) => Logged(() => LogConfiguration(configuration.IsRealtime, configuration.Speed));
+    public Task MessageChangedAsync(ClockMessageEvent message) => Logged(() => LogMessage(message.Text));
+    public Task TimeChangedAsync(ClockTimeEvent time) => Logged(() => LogTime(time.Kind, time.Time.Weekday, time.Time.Time));
     public Task AnalogueClocksAreFastForwardingAsync() => Logged(LogFastForwardStarted);
     public Task AnalogueClocksStoppedFastForwardingAsync() => Logged(LogFastForwardStopped);
 
@@ -36,14 +41,23 @@ internal sealed partial class LoggingSink(ILogger logger) : IPulseSink, IStatusS
     [LoggerMessage(Level = LogLevel.Information, Message = "Cleaned up logging sink.")]
     private partial void LogCleanedUp();
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Clock was \x1B[1m\x1B[32mstarted\x1B[39m\x1B[22m.")]
-    private partial void LogClockStarted();
+    [LoggerMessage(Level = LogLevel.Information, Message = "Connected to clock {ClockName}, server version {ServerVersion}.")]
+    private partial void LogConnected(string clockName, string serverVersion);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Clock was \x1B[1m\x1B[31mstopped\x1B[39m\x1B[22m.")]
-    private partial void LogClockStopped();
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Heartbeat, server time {ServerTime}.")]
+    private partial void LogHeartbeat(DateTimeOffset serverTime);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Session is \x1B[1m\x1B[31mcompleted\x1B[39m\x1B[22m.")]
-    private partial void LogSessionCompleted();
+    [LoggerMessage(Level = LogLevel.Information, Message = "Clock state is \x1B[1m{State}\x1B[22m (stop reason {StopReason}, pause reason {PauseReason}).")]
+    private partial void LogState(ClockState state, MeetingApp.Contracts.Models.StopReason? stopReason, MeetingApp.Contracts.Models.PauseReason? pauseReason);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Clock configuration: real time {IsRealtime}, speed {Speed}.")]
+    private partial void LogConfiguration(bool isRealtime, double speed);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Clock message: {Text}")]
+    private partial void LogMessage(string text);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "{Kind} time {Weekday} {Time}.")]
+    private partial void LogTime(TimeKind kind, MeetingApp.Contracts.Models.Weekday weekday, string time);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Analogue clocks started fast-forwarding.")]
     private partial void LogFastForwardStarted();
