@@ -15,7 +15,6 @@ public sealed partial class Worker : BackgroundService
 {
     public const string ServiceName = "Clock Integration Service";
 
-    private static readonly string[] ResetCommands = ["-r", "-t"];
     private static readonly BoundedChannelOptions LatestStatusOnly = new(1)
     {
         FullMode = BoundedChannelFullMode.DropOldest,
@@ -33,8 +32,12 @@ public sealed partial class Worker : BackgroundService
         var settings = GetSettings(configuration);
         ArgumentNullException.ThrowIfNull(settings);
         _settings = settings;
-        var commands = CommandLineArgs(args, settings.AnalogueClockStartTime.AsTimeOnly());
+        var commands = args.AsCommandLineOptions(settings.AnalogueClockStartTime.AsTimeOnly());
 
+        if (commands.InvalidStartTime is not null)
+        {
+            LogInvalidStartTime(commands.InvalidStartTime, commands.RestartTime);
+        }
         if (commands.ResetOnStart)
         {
             LogAnalogueStartTime(commands.RestartTime);
@@ -102,18 +105,12 @@ public sealed partial class Worker : BackgroundService
         LogStopped(ServiceName);
     }
 
-    private static (bool ResetOnStart, TimeOnly RestartTime) CommandLineArgs(string[] args, TimeOnly defaultStartTime)
-    {
-        var reset = args.Any(arg => arg.IsAnyOf(ResetCommands));
-        var index = Array.IndexOf(args, "-t");
-        TimeOnly? startTime = null;
-        if (index > -1 && args.Length >= index) { startTime = args[index + 1].AsTimeOnly(); }
-        return (reset, startTime ?? defaultStartTime);
-    }
-
     private static PulseGeneratorSettings? GetSettings(IConfiguration configuration) =>
         configuration.GetSection(nameof(PulseGeneratorSettings))
              .Get<PulseGeneratorSettings>();
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Start time {InvalidTime} is not a valid HH:mm time; using {Time}.")]
+    private partial void LogInvalidStartTime(string invalidTime, TimeOnly time);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Using starting analogue time {Time}.")]
     private partial void LogAnalogueStartTime(TimeOnly time);
