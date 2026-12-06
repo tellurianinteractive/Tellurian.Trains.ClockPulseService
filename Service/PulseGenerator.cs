@@ -3,7 +3,7 @@ using Tellurian.Trains.MeetingApp.Contracts;
 
 namespace Tellurian.Trains.ClockPulseApp.Service;
 
-public sealed class PulseGenerator(PulseGeneratorSettings settings, IEnumerable<IPulseSink> sinks, ILogger logger, bool resetOnStart, TimeOnly restartTime) : IAsyncDisposable
+public sealed partial class PulseGenerator(PulseGeneratorSettings settings, IEnumerable<IPulseSink> sinks, ILogger logger, bool resetOnStart, TimeOnly restartTime) : IAsyncDisposable
 {
     private const string LastAnalogueTimeFileName = "AnalogueTime.txt";
 
@@ -184,14 +184,40 @@ public sealed class PulseGenerator(PulseGeneratorSettings settings, IEnumerable<
     {
         using PeriodicTimer fastTimer = new(TimeSpan.FromMilliseconds(Settings.FastForwardIntervalMilliseconds));
         Logger.LogInformation("\x1B[1m\x1B[33mStart fast forwarding to time: {time}\x1B[39m\x1B[22m", ServerTime.AsString(Settings.Use12HourClock));
-        foreach (var sink in Sinks.OfType<IAnalogueClockStatus>()) await sink.AnalogueClocksAreFastForwardingAsync();
+        await Notify<IAnalogueClockStatus>(NotifyFastForwardStarted);
         while (!AnalogueTime.IsInSyncWith(ServerTime, Settings.Use12HourClock))
         {
             await fastTimer.WaitForNextTickAsync();
             AnalogueTime = await PulseOneMinute(AnalogueTime);
         }
-        foreach (var sink in Sinks.OfType<IAnalogueClockStatus>()) await sink.AnalogueClocksStoppedFastForwardingAsync();
+        await Notify<IAnalogueClockStatus>(NotifyFastForwardStopped);
+
+        async Task NotifyFastForwardStarted(IAnalogueClockStatus sink)
+        {
+            try
+            {
+                await sink.AnalogueClocksAreFastForwardingAsync();
+            }
+            catch (Exception ex)
+            {
+                LogFastForwardNotificationFailed(sink.GetType().Name, "start", ex);
+            }
+        }
+        async Task NotifyFastForwardStopped(IAnalogueClockStatus sink)
+        {
+            try
+            {
+                await sink.AnalogueClocksStoppedFastForwardingAsync();
+            }
+            catch (Exception ex)
+            {
+                LogFastForwardNotificationFailed(sink.GetType().Name, "stop", ex);
+            }
+        }
     }
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Sink {Sink} faulted at fast-forward {Phase}.")]
+    private partial void LogFastForwardNotificationFailed(string sink, string phase, Exception exception);
 
     private async Task<TimeOnly> PulseOneMinute(TimeOnly analogueTime)
     {

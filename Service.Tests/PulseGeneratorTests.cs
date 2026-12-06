@@ -91,6 +91,18 @@ public partial class PulseGeneratorTests
         Assert.AreEqual("06:01", target.AnalogueTime.AsString());
     }
 
+    [TestMethod]
+    public async Task FailingFastForwardNotificationDoesNotStopOtherSinks()
+    {
+        var sink = new MonitoringPulseSink();
+        var target = new PulseGenerator(Settings, [new ThrowingAnalogueClockStatusSink(), sink], NullLogger.Instance, true, "06:00".AsTimeOnly());
+
+        await target.Update(new() { IsRunning = true, Time = "06:03" });
+
+        Assert.AreEqual("06:03", target.AnalogueTime.AsString());
+        Assert.HasCount(6, sink.VoltageChanges);
+    }
+
     public static PulseGenerator CreateTargetWithSinks(IPulseSink sink) =>
             new(Settings, [sink, new LoggingSink(NullLogger.Instance)], NullLogger.Instance, true, "06:00".AsTimeOnly());
 
