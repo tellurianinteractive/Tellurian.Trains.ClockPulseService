@@ -27,7 +27,7 @@ This is Clock Integration Service (formerly Clock Pulse Service), a .NET 11.0 Wo
 
 ### Core Flow
 
-**Program.cs** sets up DI (settings through `IOptions<PulseGeneratorSettings>`, `TimeProvider`, host logging) and registers `Worker` as a `BackgroundService`. **Worker.cs** initializes **PulseGenerator.cs**, starts its analogue clock loop, and starts **ClockEventsReceiver.cs**, which reads the clock's event stream (`IClockEventsClient` from the Contracts package) and writes every event to a channel. On a lost connection the receiver waits `ReconnectDelaySeconds` and reconnects; each connection starts with a full snapshot. The Worker passes each event to `PulseGenerator.HandleAsync`, which passes it to the sinks once per change (record equality filters out the snapshot a reconnect repeats; `connected` and `heartbeat` always pass), and queues each new *game* time for the analogue clock loop. That loop (`RunAnalogueClocksAsync`) pulses once when game time is one minute ahead of the analogue clocks, fast-forwards when further ahead (also while the clock is stopped), and never follows real time. It runs separately, so a fast-forward never delays events to the other sinks; `NotifyAsync` serializes sink calls between the two.
+**Program.cs** sets up DI (settings through `IOptions<PulseGeneratorSettings>`, `TimeProvider`, host logging) and registers `Worker` as a `BackgroundService`. **Worker.cs** initializes **PulseGenerator.cs**, starts its analogue clock loop, and starts **ClockEventsReceiver.cs**, which follows the clock's event stream with `ClockEventsFollower` from the Contracts package and writes every event to a channel. The follower connects again whenever the connection is lost, waiting 5 s after the first failure and longer after each one, up to 2 minutes; the receiver logs each `ClockUnavailable` and does not pass it on. Each connection starts with a full snapshot. The Worker passes each event to `PulseGenerator.HandleAsync`, which passes it to the sinks once per change (record equality filters out the snapshot a reconnect repeats; `connected` and `heartbeat` always pass), and queues each new *game* time for the analogue clock loop. That loop (`RunAnalogueClocksAsync`) pulses once when game time is one minute ahead of the analogue clocks, fast-forwards when further ahead (also while the clock is stopped), and never follows real time. It runs separately, so a fast-forward never delays events to the other sinks; `NotifyAsync` serializes sink calls between the two.
 
 ### Sink System
 
@@ -40,7 +40,7 @@ Sinks implement `IPulseSink` (required, since all sinks are held as `IPulseSink`
 - **ZNServerSink** — FREMO ZN protocol, game time only (UDP discovery, retried for `DiscoverySeconds`; a monitor rediscovers every minute while not connected, or when nothing has been sent to the server for 5 minutes; `TimeChangedAsync` never waits for a discovery in progress)
 - **LoggingSink** — Console output for debugging
 
-All types are `internal`; settings are `sealed record`s in `Service/Settings`, validated at startup by `PulseGeneratorSettingsValidator`. `PulseGenerator.NotifyAsync` is the single place that calls sinks: it isolates each sink's failures and logs them.
+All types are `internal`; settings are `sealed record`s in `Service/Settings`, validated at startup by `PulseGeneratorSettingsValidator`. `PulseGenerator.NotifyAsync` is the single place that calls sinks: it isolates each sink's failures, logs the first failure of each sink and call as an error, and logs nothing more until that call works again.
 
 ### Key Design Details
 
@@ -48,12 +48,13 @@ All types are `internal`; settings are `sealed record`s in `Service/Settings`, v
 - Analogue clock time is persisted to `AnalogueTime.txt` for recovery across restarts (the path is a `PulseGenerator` parameter, so tests use their own files)
 - Worker accepts CLI args: `-r` for reset, `-t HH:mm` for time override (parsed by `CommandLineExtensions`; an invalid time is logged and ignored)
 - One failing sink does not affect others — errors are handled per-sink
-- External dependency: `Tellurian.Trains.MeetingApp.Contracts` provides the `ClockStatus` model, the SSE client and `ClockStatusBuilder` for the Fastclock API
+- External dependency: `Tellurian.Trains.MeetingApp.Contracts` provides the Fastclock event types, the SSE client (`IClockEventsClient`) and `ClockEventsFollower`, which reconnects
 
 ### Test Setup
 
 Tests use **MSTest** (`MSTest.Sdk`, Microsoft Testing Platform) with hand-written test doubles, no mocking library. Test classes are `internal sealed` (`[assembly: DiscoverInternals]`) and run in parallel at method level, so tests share no state: each `PulseGenerator` test has its own analogue time file, and the UDP tests bind ephemeral loopback ports. Helpers:
-- `MonitoringPulseSink`, `MonitoringTimeSink` — record what sinks receive
+- `MonitoringPulseSink` — records the pulses and events a sink receives
+- `TestEvents` — builds Fastclock events and snapshots
 - `FailingPulseSink` — throws from every sink method, for fault isolation tests
 - `InstantTimeProvider` — fires every timer at once, so pulse durations and delays take no real time; `FakeTimeProvider` (Microsoft.Extensions.TimeProvider.Testing) where a test must control when time passes
 - `ShippedSettings/` — links to the service's appsettings files; `SettingsTests` binds them with `ErrorOnUnknownConfiguration`, so a setting name that matches no property fails a test
@@ -63,7 +64,7 @@ Tests use **MSTest** (`MSTest.Sdk`, Microsoft Testing Platform) with hand-writte
 
 ### Deployment
 
-`Service/Scripts/deploy.sh` handles Linux deployment with optional systemd service installation (`-i` flag). The build produces self-contained executables for win-x64, win-arm64, linux-arm, linux-arm64, with automatic ZIP packaging on publish.
+`Service/Scripts/deploy.sh` handles Linux deployment with optional systemd service installation (`-i` flag, which also (re)starts it). On an update it stops a running service while copying, keeps the installed `appsettings.json` and writes the new defaults to `appsettings.json.new`. The build produces self-contained executables for win-x64, win-arm64, linux-arm, linux-arm64, with automatic ZIP packaging on publish.
 
 ## Code Review
 
