@@ -1,4 +1,7 @@
 # Release Notes
+## Release 4.1.2
+Released 2026-12-17
+- Uses the Fastclock 4.1.2 client package. No changes in how the service works.
 ## Release 4.1.1
 Released 2026-12-17
 - **`AnalogueTime.txt` survives a power loss.** It is written to a temporary file first and then replaces the old one, so cutting the power while it is written no longer leaves an empty file, which reset the analogue time to `AnalogueClockStartTime`.
