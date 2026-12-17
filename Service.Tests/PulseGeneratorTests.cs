@@ -205,7 +205,33 @@ internal sealed class PulseGeneratorTests(TestContext testContext) : IDisposable
         Assert.AreEqual(new TimeOnly(6, 30), target.AnalogueTime);
     }
 
-    public void Dispose() => File.Delete(_analogueTimeFile);
+    [TestMethod]
+    public async Task AnalogueTimeIsSavedWithoutLeavingATemporaryFile()
+    {
+        await RunAsync(CreateTarget(new MonitoringPulseSink()), Time("06:03"));
+
+        Assert.AreEqual("06:03", await File.ReadAllTextAsync(_analogueTimeFile, testContext.CancellationToken));
+        Assert.IsFalse(File.Exists(TemporaryAnalogueTimeFile));
+    }
+
+    [TestMethod]
+    public async Task LeftOverTemporaryFileDoesNotStopSaving()
+    {
+        await File.WriteAllTextAsync(TemporaryAnalogueTimeFile, "", testContext.CancellationToken);
+
+        await RunAsync(CreateTarget(new MonitoringPulseSink()), Time("06:01"));
+
+        Assert.AreEqual("06:01", await File.ReadAllTextAsync(_analogueTimeFile, testContext.CancellationToken));
+        Assert.IsFalse(File.Exists(TemporaryAnalogueTimeFile));
+    }
+
+    public void Dispose()
+    {
+        File.Delete(_analogueTimeFile);
+        File.Delete(TemporaryAnalogueTimeFile);
+    }
+
+    private string TemporaryAnalogueTimeFile => $"{_analogueTimeFile}.tmp";
 
     private async Task RunAsync(PulseGenerator target, params ClockEvent[] events)
     {

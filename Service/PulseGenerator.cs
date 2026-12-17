@@ -189,12 +189,17 @@ internal sealed partial class PulseGenerator(
         return updatedTime;
     }
 
+    // Writes a temporary file and renames it over the saved one, so a power loss during the write leaves either
+    // the old or the new time, never an empty file. No flush to disk: that would add a write at every pulse,
+    // and ext4 already writes a renamed file's data before the rename itself.
     private async Task SaveAnalogueTimeAsync(TimeOnly time, CancellationToken cancellationToken)
     {
         if (!_canWriteFiles) return;
+        var temporaryFilePath = $"{_analogueTimeFilePath}.tmp";
         try
         {
-            await File.WriteAllTextAsync(_analogueTimeFilePath, time.AsString(), cancellationToken);
+            await File.WriteAllTextAsync(temporaryFilePath, time.AsString(), cancellationToken);
+            File.Move(temporaryFilePath, _analogueTimeFilePath, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
