@@ -1,6 +1,8 @@
 # Release Notes
-## Unreleased
+## Release 4.1.1
+Released 2026-12-17
 - **`AnalogueTime.txt` survives a power loss.** It is written to a temporary file first and then replaces the old one, so cutting the power while it is written no longer leaves an empty file, which reset the analogue time to `AnalogueClockStartTime`.
+- **License:** the Clock Integration Service is now licensed under the GNU General Public License version 3.
 ## Release 4.1.0
 Released 2026-12-06
 - **Reconnecting backs off.** When the connection to the Fastclock server is lost, the service connects again after 5 seconds, and waits longer after each failure, up to 2 minutes. A connection that worked starts the waits over. This uses the reconnect logic of the Fastclock 4.1 client package.
